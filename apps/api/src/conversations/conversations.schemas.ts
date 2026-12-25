@@ -33,9 +33,19 @@ export const sendMessageSchema = z
       )
       .max(10)
       .optional(),
+    /** WhatsApp message template (the only thing WhatsApp accepts after the 24-hour window). */
+    template: z
+      .object({
+        templateId: z.uuid(),
+        params: z.array(z.string().trim().min(1).max(1024)).max(20).default([]),
+      })
+      .optional(),
   })
-  .refine((v) => Boolean(v.text) || Boolean(v.attachments?.length), {
-    message: 'text or attachments is required',
+  .refine((v) => Boolean(v.text) || Boolean(v.attachments?.length) || Boolean(v.template), {
+    message: 'text, attachments or template is required',
+  })
+  .refine((v) => !v.template || (!v.text && !v.attachments?.length), {
+    message: 'a template is sent on its own, without text or files',
   });
 export type SendMessageInput = z.infer<typeof sendMessageSchema>;
 

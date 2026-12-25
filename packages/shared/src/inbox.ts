@@ -69,6 +69,16 @@ export interface ConversationDetail extends ConversationListItem {
   canReply: boolean;
   /** When the reply window closes (null = no window on this channel). */
   replyWindowClosesAt: string | null;
+  /**
+   * WhatsApp after the 24-hour window: only an approved message template can be sent
+   * (POST /conversations/:id/messages with `template`).
+   */
+  needsTemplate: boolean;
+  /**
+   * Messenger / Instagram 24 hours to 7 days after the customer's last message: an operator may
+   * still reply (sent with the HUMAN_AGENT tag); the AI may not.
+   */
+  humanAgentWindow: boolean;
   /** The open handoff (AI passed the conversation to an operator), for the inbox banner. */
   handoff: HandoffInfo | null;
 }
@@ -97,6 +107,8 @@ export interface MessageItem {
   deliveryStatus: DeliveryStatus;
   errorCode: string | null;
   isDraft: boolean;
+  /** A WhatsApp template message: which template; `text` holds its rendered body. */
+  template: { name: string; language: string } | null;
   createdAt: string;
 }
 
@@ -133,4 +145,52 @@ export interface TelegramBusinessLink {
   url: string;
   botUsername: string;
   expiresAt: string;
+}
+
+/** GET /api/v1/channels/meta/config: which Meta channels the server can connect, and the public ids the web app needs. */
+export interface MetaChannelsConfig {
+  /** WhatsApp Embedded Signup (Facebook JS SDK). null = not configured on the server. */
+  whatsapp: { appId: string; configId: string; graphVersion: string } | null;
+  instagram: boolean;
+  messenger: boolean;
+}
+
+/** GET /api/v1/channels/{instagram|messenger}/oauth-url */
+export interface OAuthStart {
+  /** Open this address in the browser (same tab); the provider returns to the web app afterwards. */
+  url: string;
+  expiresAt: string;
+}
+
+/** POST /api/v1/channels/whatsapp: what Embedded Signup returned in the browser. */
+export interface ConnectWhatsAppInput {
+  /** Code from FB.login (valid about 30 seconds). */
+  code: string;
+  wabaId: string;
+  phoneNumberId: string;
+}
+
+/** GET /api/v1/channels/messenger/pages?selection=...: pages the user can connect. */
+export interface MessengerPageOption {
+  id: string;
+  name: string;
+  /** Already connected to Javob (this company or another one). */
+  connected: boolean;
+}
+
+export const WA_TEMPLATE_STATUSES = ['pending', 'approved', 'rejected'] as const;
+export type WaTemplateStatus = (typeof WA_TEMPLATE_STATUSES)[number];
+
+/** GET /api/v1/channels/:id/wa-templates */
+export interface WaTemplateItem {
+  id: string;
+  channelId: string;
+  name: string;
+  language: string;
+  category: string;
+  status: WaTemplateStatus;
+  /** Body text with {{1}}, {{2}} placeholders. */
+  body: string;
+  /** How many {{n}} parameters the body needs. */
+  paramCount: number;
 }

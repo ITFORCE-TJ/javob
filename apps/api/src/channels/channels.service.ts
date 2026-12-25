@@ -15,6 +15,10 @@ import { REDIS } from '../redis/redis.module';
 import { hashSecret } from './adapters/telegram/telegram.adapter';
 import { TelegramApi, TelegramApiError } from './adapters/telegram/telegram-api';
 import { ChannelCredentials } from './channel-credentials';
+import { MetaChannelsService } from './meta-channels.service';
+import { toChannelItem } from './channel.mapper';
+
+export { toChannelItem };
 import { TELEGRAM_LINK_TTL_SEC, telegramLinkKey } from '../ingest/telegram-business-keys';
 
 /** Updates the company's own bot receives (business_* only matter for the shared bot). */
@@ -32,19 +36,6 @@ export function randomWebhookSecret(): string {
   return randomBytes(24).toString('base64url');
 }
 
-export function toChannelItem(c: Channel): ChannelItem {
-  return {
-    id: c.id,
-    type: c.type,
-    mode: c.mode,
-    name: c.name,
-    externalId: c.externalId,
-    status: c.status,
-    lastError: c.lastError,
-    connectedAt: c.connectedAt.toISOString(),
-  };
-}
-
 /** Connected channels of the company. Credentials are written here and never returned. */
 @Injectable()
 export class ChannelsService {
@@ -55,6 +46,7 @@ export class ChannelsService {
     private readonly telegram: TelegramApi,
     private readonly credentials: ChannelCredentials,
     private readonly realtime: RealtimePublisher,
+    private readonly meta: MetaChannelsService,
     @Inject(REDIS) private readonly redis: Redis,
     @Inject(ENV)
     private readonly env: Pick<
@@ -217,6 +209,7 @@ export class ChannelsService {
         this.logger.warn(`deleteWebhook failed for channel ${channel.id}: ${String(error)}`);
       }
     }
+    await this.meta.releaseOnMeta(channel);
     const updated = await this.prisma.withTenant(auth.tenantId, async (tx) => {
       const saved = await tx.channel.update({
         where: { id: channel.id },
@@ -225,6 +218,7 @@ export class ChannelsService {
           lastError: null,
           credentials: null,
           webhookSecretHash: null,
+          tokenExpiresAt: null,
         },
       });
       await writeAudit(tx, {

@@ -1,0 +1,30 @@
+{
+  "object": "whatsapp_business_account",
+  "entry": [
+    {
+      "id": "102290129340398",
+      "changes": [
+        {
+          "field": "messages",
+          "value": {
+            "messaging_product": "whatsapp",
+            "metadata": {
+              "display_phone_number": "992900000001",
+              "phone_number_id": "106540352242922"
+            },
+            "contacts": [{ "profile": { "name": "Фарида" }, "wa_id": "992900000111" }],
+            "messages": [
+              {
+                "from": "992900000111",
+                "id": "wamid.HBgMOTkyOTAwMDAwMTExFQIAEhgUM0FBQ0I3MDA1RjFGMzE0QkE1NUMA",
+                "timestamp": "1766660400",
+                "type": "text",
+                "text": { "body": "Здравствуйте! Сколько стоит доставка?" }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

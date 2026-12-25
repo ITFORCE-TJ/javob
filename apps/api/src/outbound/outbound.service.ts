@@ -1,5 +1,10 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { type DeliveryStatus, type OutboundMessage, WS_EVENTS } from '@javob/shared';
+import {
+  type ChannelType,
+  type DeliveryStatus,
+  type OutboundMessage,
+  WS_EVENTS,
+} from '@javob/shared';
 import { type Redis } from 'ioredis';
 import { ChannelCredentials } from '../channels/channel-credentials';
 import {
@@ -9,6 +14,7 @@ import {
   RetryLaterError,
 } from '../channels/channel-adapter';
 import { replyWindow } from '../channels/reply-window';
+import { isUniqueViolation } from '../common/errors';
 import { toMessageItem } from '../conversations/conversation.mapper';
 import { type Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -33,7 +39,7 @@ export type OutboundResult =
 @Injectable()
 export class OutboundService {
   private readonly logger = new Logger(OutboundService.name);
-  private readonly limiter: SendRateLimiter;
+  private readonly limiters: Record<ChannelType, SendRateLimiter>;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -42,7 +48,15 @@ export class OutboundService {
     @Inject(CHANNEL_ADAPTERS) private readonly adapters: ChannelAdapters,
     @Inject(REDIS) redis: Redis,
   ) {
-    this.limiter = new SendRateLimiter(redis);
+    // Per chat 1 message per second everywhere; per sender: Telegram ~25/s per bot, WhatsApp up
+    // to 80/s per number, Messenger/Instagram 40/s per page or account (Meta may stop delivering
+    // to the inbox of a page that sends more).
+    this.limiters = {
+      telegram: new SendRateLimiter(redis, 1_000, 25),
+      whatsapp: new SendRateLimiter(redis, 1_000, 80),
+      instagram: new SendRateLimiter(redis, 1_000, 40),
+      messenger: new SendRateLimiter(redis, 1_000, 40),
+    };
   }
 
   async process(tenantId: string, messageId: string, retryLater = 0): Promise<OutboundResult> {
@@ -63,21 +77,35 @@ export class OutboundService {
     if (!adapter) return this.fail(tenantId, messageId, 'CHANNEL_UNSUPPORTED');
     if (channel.status === 'disconnected')
       return this.fail(tenantId, messageId, 'CHANNEL_DISCONNECTED');
-    if (!replyWindow(channel, conversation.lastCustomerMsgAt).canReply) {
+    const template = parseTemplate(loaded.template);
+    if (template && channel.type !== 'whatsapp') {
+      return this.fail(tenantId, messageId, 'CHANNEL_UNSUPPORTED');
+    }
+    // A WhatsApp template may be sent at any time; everything else needs an open window.
+    const window = replyWindow(
+      channel,
+      conversation.lastCustomerMsgAt,
+      new Date(),
+      loaded.senderType === 'ai' ? 'ai' : 'operator',
+    );
+    if (!template && !window.canReply) {
       return this.fail(tenantId, messageId, 'WINDOW_CLOSED');
     }
 
     const botKey = channel.mode === 'business' ? 'shared' : channel.id;
-    const wait = await this.limiter.reserve(botKey, conversation.externalChatId);
+    const wait = await this.limiters[channel.type].reserve(botKey, conversation.externalChatId);
     if (wait > 0) return this.postpone(tenantId, messageId, wait, retryLater);
 
-    const out: OutboundMessage = {
-      externalChatId: conversation.externalChatId,
-      ...(loaded.text ? { text: loaded.text } : {}),
-      ...(Array.isArray(loaded.attachments) && loaded.attachments.length
-        ? { attachments: loaded.attachments as unknown as OutboundMessage['attachments'] }
-        : {}),
-    };
+    const out: OutboundMessage = template
+      ? { externalChatId: conversation.externalChatId, template }
+      : {
+          externalChatId: conversation.externalChatId,
+          ...(window.humanAgent ? { humanAgent: true } : {}),
+          ...(loaded.text ? { text: loaded.text } : {}),
+          ...(Array.isArray(loaded.attachments) && loaded.attachments.length
+            ? { attachments: loaded.attachments as unknown as OutboundMessage['attachments'] }
+            : {}),
+        };
     try {
       const { externalMessageId } = await adapter.send(
         {
@@ -102,7 +130,13 @@ export class OutboundService {
       }
       if (error instanceof ChannelSendError) {
         if (error.code === 'TOKEN_INVALID') {
-          await this.markChannelError(tenantId, channel.id, 'Токен бота недействителен');
+          await this.markChannelError(
+            tenantId,
+            channel.id,
+            channel.type === 'telegram'
+              ? 'Токен бота недействителен'
+              : 'Доступ к каналу истёк или отозван. Подключите канал заново.',
+          );
         }
         this.logger.warn(`Message ${messageId} rejected by ${channel.type}: ${error.code}`);
         return this.fail(tenantId, messageId, error.code);
@@ -136,9 +170,33 @@ export class OutboundService {
     messageId: string,
     data: { deliveryStatus: DeliveryStatus; errorCode: string | null; externalMessageId?: string },
   ): Promise<void> {
-    const message = await this.prisma.withTenant(tenantId, (tx) =>
-      tx.message.update({ where: { id: messageId }, data: data as Prisma.MessageUpdateInput }),
-    );
+    const update = (tx: Prisma.TransactionClient) =>
+      tx.message.update({ where: { id: messageId }, data: data as Prisma.MessageUpdateInput });
+    let message;
+    try {
+      message = await this.prisma.withTenant(tenantId, update);
+    } catch (error) {
+      // Meta may deliver the echo of this very message before the send call returns; the ingest
+      // worker then stored it as a separate row with the same external id. Drop that copy.
+      if (!data.externalMessageId || !isUniqueViolation(error)) throw error;
+      message = await this.prisma.withTenant(tenantId, async (tx) => {
+        const own = await tx.message.findFirstOrThrow({
+          where: { id: messageId, tenantId },
+          select: { channelId: true },
+        });
+        await tx.message.deleteMany({
+          where: {
+            tenantId,
+            channelId: own.channelId,
+            externalMessageId: data.externalMessageId,
+            id: { not: messageId },
+            direction: 'out',
+            senderUserId: null,
+          },
+        });
+        return update(tx);
+      });
+    }
     await this.realtime.publish(tenantId, WS_EVENTS.messageStatus, toMessageItem(message));
   }
 
@@ -152,4 +210,15 @@ export class OutboundService {
       lastError,
     });
   }
+}
+
+/** messages.template -> the adapter's template (WhatsApp). */
+function parseTemplate(value: unknown): OutboundMessage['template'] | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const t = value as { name?: unknown; language?: unknown; params?: unknown };
+  if (typeof t.name !== 'string' || typeof t.language !== 'string') return undefined;
+  const params = Array.isArray(t.params)
+    ? t.params.filter((p): p is string => typeof p === 'string')
+    : [];
+  return { name: t.name, language: t.language, params };
 }

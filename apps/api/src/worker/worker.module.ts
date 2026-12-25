@@ -3,6 +3,7 @@ import { AiProvidersModule } from '../ai/ai-providers.module';
 import { AiReplyService } from '../ai/ai-reply.service';
 import { KnowledgeService } from '../knowledge/knowledge.service';
 import { ChannelsCoreModule } from '../channels/channels-core.module';
+import { MetaChannelsService } from '../channels/meta-channels.service';
 import { ConfigModule } from '../config/config.module';
 import { CryptoModule } from '../crypto/crypto.module';
 import { IngestService } from '../ingest/ingest.service';
@@ -27,6 +28,13 @@ import { MaintenanceService } from './maintenance.service';
     WebhookEventsModule,
     AiProvidersModule,
   ],
-  providers: [IngestService, OutboundService, MaintenanceService, AiReplyService, KnowledgeService],
+  providers: [
+    IngestService,
+    OutboundService,
+    MaintenanceService,
+    AiReplyService,
+    KnowledgeService,
+    MetaChannelsService,
+  ],
 })
 export class WorkerModule {}

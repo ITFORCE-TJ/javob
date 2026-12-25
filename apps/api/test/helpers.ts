@@ -13,7 +13,7 @@ export const PASSWORD = 'Javob-test-2026';
 
 export async function createTestApp(): Promise<INestApplication> {
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
-  const app = moduleRef.createNestApplication();
+  const app = moduleRef.createNestApplication({ rawBody: true });
   configureApp(app);
   await app.init();
   // Rate-limit counters from earlier runs would block registrations from 127.0.0.1.

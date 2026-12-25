@@ -9,6 +9,7 @@ import {
 } from '@javob/shared';
 import { type AuthContext } from '../auth/auth-context';
 import { replyWindow } from '../channels/reply-window';
+import { renderTemplate, toWaTemplateItem } from '../channels/wa-templates';
 import { apiError, isUniqueViolation, notFound } from '../common/errors';
 import { isUuid } from '../common/uuid7';
 import { type Prisma } from '../generated/prisma/client';
@@ -119,7 +120,10 @@ export class ConversationsService {
       auth.tenantId,
       async (tx) => {
         const current = await this.find(tx, auth.tenantId, id);
-        await this.assertCanSend(tx, auth.tenantId, current);
+        const template = input.template
+          ? await this.resolveTemplate(tx, auth.tenantId, current, input.template)
+          : null;
+        await this.assertCanSend(tx, auth.tenantId, current, Boolean(template));
         const now = new Date();
         const removedDrafts = await this.deleteDrafts(tx, auth.tenantId, current.id);
         const message = await tx.message.create({
@@ -130,8 +134,9 @@ export class ConversationsService {
             direction: 'out',
             senderType: 'operator',
             senderUserId: auth.userId,
-            text: input.text || null,
+            text: template ? template.text : input.text || null,
             attachments: (input.attachments ?? []) as Prisma.InputJsonValue,
+            ...(template ? { template: template.ref as Prisma.InputJsonValue } : {}),
             deliveryStatus: 'pending',
             createdAt: now,
           },
@@ -299,10 +304,46 @@ export class ConversationsService {
     return item;
   }
 
+  /** An approved WhatsApp template of this conversation's channel, rendered with the parameters. */
+  private async resolveTemplate(
+    tx: TenantTx,
+    tenantId: string,
+    current: ConversationWithInclude,
+    input: { templateId: string; params: string[] },
+  ): Promise<{ text: string; ref: { name: string; language: string; params: string[] } }> {
+    if (current.channel.type !== 'whatsapp') {
+      throw apiError(
+        HttpStatus.BAD_REQUEST,
+        'VALIDATION_FAILED',
+        'Templates exist only in WhatsApp',
+      );
+    }
+    const row = await tx.waTemplate.findFirst({
+      where: { id: input.templateId, tenantId, channelId: current.channelId },
+    });
+    if (!row) throw notFound('Template not found');
+    if (row.status !== 'approved') {
+      throw apiError(HttpStatus.CONFLICT, 'CONFLICT', 'Meta has not approved this template');
+    }
+    const item = toWaTemplateItem(row);
+    if (input.params.length !== item.paramCount) {
+      throw apiError(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        'VALIDATION_FAILED',
+        `This template needs ${item.paramCount} parameter(s)`,
+      );
+    }
+    return {
+      text: renderTemplate(item.body, input.params) || `[Шаблон ${row.name}]`,
+      ref: { name: row.name, language: row.language, params: input.params },
+    };
+  }
+
   private async assertCanSend(
     tx: TenantTx,
     tenantId: string,
     current: ConversationWithInclude,
+    withTemplate = false,
   ): Promise<void> {
     if (current.status === 'closed') {
       throw apiError(HttpStatus.CONFLICT, 'CONFLICT', 'Conversation is closed');
@@ -314,7 +355,16 @@ export class ConversationsService {
     if (!channel || channel.status === 'disconnected') {
       throw apiError(HttpStatus.CONFLICT, 'CHANNEL_DISCONNECTED', 'Channel is disconnected');
     }
-    if (!replyWindow(channel, current.lastCustomerMsgAt).canReply) {
+    if (withTemplate) return; // WhatsApp accepts approved templates at any time
+    const window = replyWindow(channel, current.lastCustomerMsgAt);
+    if (window.needsTemplate) {
+      throw apiError(
+        HttpStatus.CONFLICT,
+        'TEMPLATE_REQUIRED',
+        'The customer wrote more than 24 hours ago; WhatsApp accepts only an approved template now',
+      );
+    }
+    if (!window.canReply) {
       throw apiError(
         HttpStatus.CONFLICT,
         'WINDOW_CLOSED',
