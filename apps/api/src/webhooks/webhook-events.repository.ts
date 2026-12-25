@@ -115,4 +115,26 @@ export class WebhookEventsRepository {
       SELECT webhook_events_purge(${olderThanDays}::int)`;
     return Number(rows[0]?.webhook_events_purge ?? 0);
   }
+
+  /** Template review result from WhatsApp (message_template_status_update). Rows updated. */
+  async setWaTemplateStatus(
+    metaTemplateId: string,
+    status: 'approved' | 'rejected' | 'pending',
+  ): Promise<number> {
+    const rows = await this.prisma.$queryRaw<{ wa_template_set_status: number }[]>`
+      SELECT wa_template_set_status(${metaTemplateId}, ${status}::"WaTemplateStatus")`;
+    return Number(rows[0]?.wa_template_set_status ?? 0);
+  }
+
+  /** Instagram channels whose long-lived token should be refreshed now (maintenance). */
+  async instagramChannelsExpiring(
+    expiresBefore: Date,
+    connectedBefore: Date,
+    limit: number,
+  ): Promise<{ id: string; tenantId: string }[]> {
+    const rows = await this.prisma.$queryRaw<{ id: string; tenant_id: string }[]>`
+      SELECT * FROM instagram_channels_expiring(${expiresBefore}::timestamptz,
+        ${connectedBefore}::timestamptz, ${limit}::int)`;
+    return rows.map((r) => ({ id: r.id, tenantId: r.tenant_id }));
+  }
 }

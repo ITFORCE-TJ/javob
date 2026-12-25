@@ -87,7 +87,11 @@ export default async function InboxPage({
         title="Inbox"
         subtitle={`Все каналы в одной ленте${waiting ? ` · ${waiting} ждут ответа оператора` : ''}`}
       />
-      <InboxClient initial={{ filter, page, selected }} myUserId={me.user.id} />
+      <InboxClient
+        initial={{ filter, page, selected }}
+        myUserId={me.user.id}
+        canManageChannels={me.user.role !== 'operator'}
+      />
     </>
   );
 }

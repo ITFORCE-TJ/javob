@@ -19,6 +19,7 @@ import {
 } from '@/lib/inbox-format';
 import { LocalTime } from '@/components/local-time';
 import { ContactAvatar } from './avatar';
+import { TemplateComposer } from './template-composer';
 
 const ATTACHMENT_LABELS: Record<string, string> = {
   image: 'Фото',
@@ -198,6 +199,8 @@ export function ChatPanel({
   onSend,
   onSendDraft,
   onRejectDraft,
+  onSendTemplate,
+  canManageChannels,
   onMode,
   onClose,
   onOlder,
@@ -210,6 +213,10 @@ export function ChatPanel({
   onSend: (text: string) => Promise<string | null>;
   onSendDraft: (text?: string) => Promise<string | null>;
   onRejectDraft: () => Promise<string | null>;
+  /** WhatsApp after 24 hours: send an approved template. */
+  onSendTemplate: (templateId: string, params: string[]) => Promise<string | null>;
+  /** Owners and admins may refresh templates from Meta. */
+  canManageChannels: boolean;
   onMode: (mode: ConversationMode) => void;
   onClose: () => void;
   onOlder: () => void;
@@ -248,8 +255,11 @@ export function ChatPanel({
   const blockedReason = closed
     ? 'Диалог закрыт'
     : !detail.canReply
-      ? 'Клиент писал больше 24 часов назад: этот канал не позволяет ответить сейчас'
+      ? detail.channel.type === 'messenger' || detail.channel.type === 'instagram'
+        ? 'Клиент писал больше 7 дней назад: канал не позволяет ответить, пока он не напишет снова'
+        : 'Клиент писал больше 24 часов назад: этот канал не позволяет ответить сейчас'
       : null;
+  const useTemplate = detail.needsTemplate && !closed;
 
   async function submit(event?: FormEvent) {
     event?.preventDefault();
@@ -341,7 +351,19 @@ export function ChatPanel({
           AI готовит черновики, клиент получает только то, что вы отправите.
         </p>
       )}
-      {detail.replyWindowClosesAt && detail.canReply && (
+      {detail.humanAgentWindow && detail.canReply && !closed && (
+        <p className="border-b border-line bg-op-soft px-4 py-2 text-[12.5px] text-op-ink">
+          Прошло больше 24 часов: AI больше не отвечает, а оператор может ответить ещё до{' '}
+          {new Date(detail.replyWindowClosesAt ?? Date.now()).toLocaleString('ru-RU', {
+            day: 'numeric',
+            month: 'short',
+            hour: '2-digit',
+            minute: '2-digit',
+          })}
+          .
+        </p>
+      )}
+      {detail.replyWindowClosesAt && detail.canReply && !detail.humanAgentWindow && (
         <p className="border-b border-line px-4 py-2 text-[12px] text-muted">
           Ответить можно до{' '}
           {new Date(detail.replyWindowClosesAt).toLocaleString('ru-RU', {
@@ -387,46 +409,54 @@ export function ChatPanel({
         />
       )}
 
-      <form onSubmit={submit} className="border-t border-line p-3">
-        <label htmlFor="reply" className="sr-only">
-          Ответ клиенту
-        </label>
-        <div className="flex flex-col gap-2 rounded-[12px] border border-line bg-panel px-3 py-2 focus-within:border-ai focus-within:ring-2 focus-within:ring-ai/25">
-          <textarea
-            id="reply"
-            rows={2}
-            value={text}
-            maxLength={4096}
-            disabled={Boolean(blockedReason)}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={onKeyDown}
-            placeholder={
-              blockedReason ?? 'Напишите ответ… Enter отправит, Shift+Enter перенесёт строку'
-            }
-            className="min-h-[44px] resize-none bg-transparent text-[13.5px] text-text outline-none placeholder:text-muted disabled:cursor-not-allowed"
-          />
-          <div className="flex items-center justify-between gap-2">
-            <span
-              className={cn('text-[12px]', error ? 'text-bad' : 'text-muted')}
-              role={error ? 'alert' : undefined}
-            >
-              {error ??
-                (blockedReason
-                  ? ''
-                  : detail.mode === 'ai'
-                    ? 'Ваш ответ переключит диалог на вас'
-                    : 'Ответ уйдёт клиенту от имени компании')}
-            </span>
-            <Button
-              type="submit"
-              variant="primary"
-              disabled={!text.trim() || sending || Boolean(blockedReason)}
-            >
-              {sending ? 'Отправляем…' : 'Отправить'}
-            </Button>
+      {useTemplate ? (
+        <TemplateComposer
+          channelId={detail.channel.id}
+          canSync={canManageChannels}
+          onSend={onSendTemplate}
+        />
+      ) : (
+        <form onSubmit={submit} className="border-t border-line p-3">
+          <label htmlFor="reply" className="sr-only">
+            Ответ клиенту
+          </label>
+          <div className="flex flex-col gap-2 rounded-[12px] border border-line bg-panel px-3 py-2 focus-within:border-ai focus-within:ring-2 focus-within:ring-ai/25">
+            <textarea
+              id="reply"
+              rows={2}
+              value={text}
+              maxLength={4096}
+              disabled={Boolean(blockedReason)}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={onKeyDown}
+              placeholder={
+                blockedReason ?? 'Напишите ответ… Enter отправит, Shift+Enter перенесёт строку'
+              }
+              className="min-h-[44px] resize-none bg-transparent text-[13.5px] text-text outline-none placeholder:text-muted disabled:cursor-not-allowed"
+            />
+            <div className="flex items-center justify-between gap-2">
+              <span
+                className={cn('text-[12px]', error ? 'text-bad' : 'text-muted')}
+                role={error ? 'alert' : undefined}
+              >
+                {error ??
+                  (blockedReason
+                    ? ''
+                    : detail.mode === 'ai'
+                      ? 'Ваш ответ переключит диалог на вас'
+                      : 'Ответ уйдёт клиенту от имени компании')}
+              </span>
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={!text.trim() || sending || Boolean(blockedReason)}
+              >
+                {sending ? 'Отправляем…' : 'Отправить'}
+              </Button>
+            </div>
           </div>
-        </div>
-      </form>
+        </form>
+      )}
     </section>
   );
 }

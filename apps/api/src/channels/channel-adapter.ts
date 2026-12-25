@@ -33,8 +33,9 @@ export interface NormalizeContext {
 export interface ChannelAdapter {
   readonly type: ChannelType;
   /**
-   * Checks the webhook secret or signature. `expectedSecretHash` is the SHA-256 (hex) of the
-   * secret stored for the channel. Must compare in constant time.
+   * Checks the webhook secret or signature. Telegram: `expectedSecretHash` is the SHA-256 (hex) of
+   * the secret stored for the channel. Meta: X-Hub-Signature-256 with the app secret (the hash is
+   * not used). Must compare in constant time.
    */
   verifyWebhook(req: WebhookRequest, expectedSecretHash: string | null): boolean;
   /** Raw payload -> zero or more normalized events. Never throws on unknown update types. */
@@ -56,7 +57,7 @@ export class RetryLaterError extends Error {
  */
 export class ChannelSendError extends Error {
   constructor(
-    readonly code: 'TOKEN_INVALID' | 'BLOCKED' | 'CHAT_NOT_FOUND' | 'REJECTED',
+    readonly code: 'TOKEN_INVALID' | 'BLOCKED' | 'CHAT_NOT_FOUND' | 'REJECTED' | 'WINDOW_CLOSED',
     message: string,
   ) {
     super(message);

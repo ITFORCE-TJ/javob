@@ -95,14 +95,16 @@ export function sortConversations<T extends Pick<ConversationListItem, 'id' | 'l
 }
 
 const SEND_ERRORS: Record<string, string> = {
-  BLOCKED: 'клиент заблокировал бота',
+  BLOCKED: 'клиент заблокировал канал или недоступен',
   CHAT_NOT_FOUND: 'чат не найден',
-  TOKEN_INVALID: 'токен бота недействителен',
+  TOKEN_INVALID: 'доступ к каналу истёк, подключите его заново',
   WINDOW_CLOSED: 'прошло больше 24 часов с последнего сообщения клиента',
   CHANNEL_DISCONNECTED: 'канал отключён',
-  RATE_LIMITED: 'Telegram ограничил отправку, попробуйте позже',
+  CHANNEL_UNSUPPORTED: 'канал не поддерживает такое сообщение',
+  RATE_LIMITED: 'канал ограничил отправку, попробуйте позже',
   QUEUE_UNAVAILABLE: 'сервис отправки недоступен',
-  REJECTED: 'Telegram отклонил сообщение',
+  REJECTED: 'канал отклонил сообщение',
+  SEND_FAILED: 'канал не ответил, попробуйте ещё раз',
 };
 
 export function sendErrorText(code: string | null): string {
@@ -118,3 +120,11 @@ export const HANDOFF_REASON_LABELS: Record<HandoffReason, string> = {
   request: 'запрос клиента',
   error: 'ошибка AI',
 };
+
+/** WhatsApp template preview: {{n}} -> the operator's value, or the placeholder while it is empty. */
+export function previewTemplate(body: string, params: readonly string[]): string {
+  return body.replace(
+    /\{\{\s*(\d+)\s*\}\}/g,
+    (all, n: string) => params[Number(n) - 1]?.trim() || all,
+  );
+}

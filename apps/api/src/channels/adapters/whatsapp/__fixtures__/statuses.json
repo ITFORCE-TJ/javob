@@ -1,0 +1,41 @@
+{
+  "object": "whatsapp_business_account",
+  "entry": [
+    {
+      "id": "102290129340398",
+      "changes": [
+        {
+          "field": "messages",
+          "value": {
+            "messaging_product": "whatsapp",
+            "metadata": {
+              "display_phone_number": "992900000001",
+              "phone_number_id": "106540352242922"
+            },
+            "statuses": [
+              {
+                "id": "wamid.out1",
+                "status": "delivered",
+                "timestamp": "1766660500",
+                "recipient_id": "992900000111"
+              },
+              {
+                "id": "wamid.out2",
+                "status": "failed",
+                "timestamp": "1766660501",
+                "recipient_id": "992900000111",
+                "errors": [{ "code": 131047, "title": "Re-engagement message" }]
+              },
+              {
+                "id": "wamid.out3",
+                "status": "deleted",
+                "timestamp": "1766660502",
+                "recipient_id": "992900000111"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

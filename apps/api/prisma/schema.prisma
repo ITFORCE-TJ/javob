@@ -323,6 +323,8 @@ model Message {
   deliveryStatus    DeliveryStatus   @default(pending) @map("delivery_status")
   errorCode         String?          @map("error_code")
   isDraft           Boolean          @default(false) @map("is_draft")
+  /// WhatsApp template message: { name, language, params }. `text` keeps the rendered body.
+  template          Json?
   createdAt         DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
 
   tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)

@@ -92,6 +92,32 @@ const envSchema = z.object({
     z.string().regex(/^[A-Za-z0-9_-]{16,256}$/, 'must be 16-256 characters of A-Z a-z 0-9 _ -'),
   ),
 
+  // --- Meta channels: WhatsApp, Instagram, Messenger (week 4) ---
+  /** Meta app (Business type) from developers.facebook.com: App ID and App Secret. */
+  META_APP_ID: optional(z.string().regex(/^\d{5,20}$/, 'must be the numeric App ID')),
+  META_APP_SECRET: optional(z.string().min(16)),
+  /** Any random string; the same value goes into "Verify token" of each webhook in the Meta app. */
+  META_VERIFY_TOKEN: optional(z.string().min(16)),
+  /** Graph API version for every Meta call (WhatsApp, Messenger, Instagram). */
+  META_GRAPH_VERSION: z
+    .string()
+    .regex(/^v\d+\.\d+$/, 'must look like v25.0')
+    .default('v25.0'),
+  /** Graph API hosts (override only in tests). */
+  META_GRAPH_URL: z.string().url().default('https://graph.facebook.com'),
+  INSTAGRAM_GRAPH_URL: z.string().url().default('https://graph.instagram.com'),
+  /** Host of the Instagram code-for-token exchange (override only in tests). */
+  INSTAGRAM_API_URL: z.string().url().default('https://api.instagram.com'),
+  /** Facebook Login for Business configuration of type "WhatsApp Embedded Signup". */
+  META_WA_CONFIG_ID: optional(z.string().regex(/^\d{5,20}$/)),
+  /** Facebook Login for Business configuration for Messenger (pages_messaging etc.). Optional: without it the login asks for the scopes directly. */
+  META_FB_LOGIN_CONFIG_ID: optional(z.string().regex(/^\d{5,20}$/)),
+  /** Instagram Login: "Instagram app ID" and "Instagram app secret" (App Dashboard -> Instagram -> API setup with Instagram login). */
+  INSTAGRAM_APP_ID: optional(z.string().regex(/^\d{5,20}$/)),
+  INSTAGRAM_APP_SECRET: optional(z.string().min(16)),
+  /** Address of the web app: after Instagram / Facebook login the browser is sent back here. */
+  PUBLIC_WEB_URL: z.string().url().default('http://localhost:3000'),
+
   // --- AI (week 3) ---
   /**
    * anthropic = Claude API (needs ANTHROPIC_API_KEY); fake = deterministic stand-in for tests and

@@ -77,6 +77,8 @@ export function toDetail(c: ConversationWithInclude, now = new Date()): Conversa
     lastCustomerMsgAt: iso(c.lastCustomerMsgAt),
     canReply: window.canReply,
     replyWindowClosesAt: iso(window.closesAt),
+    needsTemplate: window.needsTemplate,
+    humanAgentWindow: window.humanAgent,
     handoff: c.handoffs[0]
       ? {
           id: c.handoffs[0].id,
@@ -101,6 +103,15 @@ export function toMessageItem(m: MessageRow): MessageItem {
     deliveryStatus: m.deliveryStatus,
     errorCode: m.errorCode,
     isDraft: m.isDraft,
+    template: templateRef(m.template),
     createdAt: m.createdAt.toISOString(),
   };
+}
+
+function templateRef(value: unknown): MessageItem['template'] {
+  if (!value || typeof value !== 'object') return null;
+  const t = value as { name?: unknown; language?: unknown };
+  return typeof t.name === 'string' && typeof t.language === 'string'
+    ? { name: t.name, language: t.language }
+    : null;
 }

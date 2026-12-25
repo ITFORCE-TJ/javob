@@ -97,3 +97,34 @@ export interface ChannelAdapter {
 - Signature verification: valid, invalid, missing header, re-serialized body fails.
 - Duplicate delivery creates one message (e2e).
 - 429 handling schedules a retry with the right delay.
+
+## Meta channels as built (week 4)
+
+- One webhook URL per product for all companies: `GET|POST /webhooks/meta/{whatsapp|instagram|messenger}`.
+  GET answers `hub.challenge` for `META_VERIFY_TOKEN`; POST checks `X-Hub-Signature-256` on
+  `req.rawBody` (`adapters/meta/meta-signature.ts`; Instagram accepts the Instagram app secret or
+  the Meta app secret), stores the event with no channel and enqueues `ingest`; the channel is
+  resolved per event from `channelExternalId`.
+- Graph API calls only through `MetaGraphApi` (`adapters/meta/graph-api.ts`): token in the
+  Authorization header, version from `META_GRAPH_VERSION`, hosts overridable for tests
+  (`META_GRAPH_URL`, `INSTAGRAM_GRAPH_URL`, `INSTAGRAM_API_URL`). Errors -> `mapMetaSendError`.
+- Credentials: WhatsApp `{ accessToken, wabaId, pin }`, Instagram `{ accessToken }` +
+  `channels.token_expires_at`, Messenger `{ pageToken }`. Mode is `cloud` for all three.
+- Connect flows live in `MetaChannelsService`: Embedded Signup code -> `POST /channels/whatsapp`;
+  Instagram / Facebook login via `GET /channels/{instagram|messenger}/oauth-url` -> provider ->
+  `/oauth/{instagram|facebook}/callback` (public, outside /api/v1) -> redirect to the web screen.
+  OAuth `state` is a random single-use Redis key (10 min); Messenger page tokens wait for the
+  page choice encrypted in Redis, bound to the same tenant and user.
+- `NormalizedEvent` kinds added: `status` (by `externalMessageId`, or `watermark` for Messenger
+  reads), `template` (WhatsApp template review, applied with `wa_template_set_status`). A status
+  never moves back; a read also marks earlier outgoing messages read.
+- Window rules in `replyWindow(channel, last, now, sender)`: WhatsApp 24 h then templates only
+  (`needsTemplate`); Messenger/Instagram 24 h for AI, 7 days for operators with HUMAN_AGENT
+  (`humanAgent` -> `OutboundMessage.humanAgent`). A template message (`messages.template`) skips
+  the window.
+- Echo race: Meta can deliver the echo of our own message before the send returns. Echoes with our
+  `app_id` are skipped; otherwise `OutboundService.record` drops the echo copy on the unique
+  conflict.
+- Tests: fixtures in `adapters/{whatsapp,instagram,messenger}/__fixtures__`, adapter/signature
+  tests in `adapters/meta/meta.test.ts`, e2e `test/meta-channels.e2e.test.ts` against
+  `test/meta-mock.ts`.

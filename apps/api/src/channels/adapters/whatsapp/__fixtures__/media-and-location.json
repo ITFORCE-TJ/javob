@@ -1,0 +1,53 @@
+{
+  "object": "whatsapp_business_account",
+  "entry": [
+    {
+      "id": "102290129340398",
+      "changes": [
+        {
+          "field": "messages",
+          "value": {
+            "messaging_product": "whatsapp",
+            "metadata": {
+              "display_phone_number": "992900000001",
+              "phone_number_id": "106540352242922"
+            },
+            "contacts": [{ "profile": { "name": "Фарида" }, "wa_id": "992900000111" }],
+            "messages": [
+              {
+                "from": "992900000111",
+                "id": "wamid.image1",
+                "timestamp": "1766660401",
+                "type": "image",
+                "image": {
+                  "id": "1203949403",
+                  "mime_type": "image/jpeg",
+                  "caption": "Вот такой диван"
+                }
+              },
+              {
+                "from": "992900000111",
+                "id": "wamid.loc1",
+                "timestamp": "1766660402",
+                "type": "location",
+                "location": {
+                  "latitude": 38.5598,
+                  "longitude": 68.787,
+                  "name": "Магазин",
+                  "address": "Рудаки 10"
+                }
+              },
+              {
+                "from": "992900000111",
+                "id": "wamid.react1",
+                "timestamp": "1766660403",
+                "type": "reaction",
+                "reaction": { "message_id": "wamid.out1", "emoji": "👍" }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

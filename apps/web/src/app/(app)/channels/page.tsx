@@ -4,7 +4,6 @@ import Link from 'next/link';
 import { ChannelStatusPill } from '@/components/channels/channel-status';
 import { DisconnectButton } from '@/components/channels/disconnect-button';
 import { PageHeader } from '@/components/page-header';
-import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Pill } from '@/components/ui/pill';
 import { CHANNEL_COLORS, CHANNEL_NAMES } from '@/lib/inbox-format';
@@ -13,15 +12,27 @@ import { serverApi } from '@/lib/session';
 
 export const metadata: Metadata = { title: 'Каналы' };
 
-const catalog: { type: ChannelType; note: string; href?: string }[] = [
+const catalog: { type: ChannelType; note: string; href: string }[] = [
   {
     type: 'telegram',
     note: 'Свой бот по токену или аккаунт компании через Telegram Business',
     href: '/channels/telegram',
   },
-  { type: 'whatsapp', note: 'WhatsApp Business через Embedded Signup от Meta' },
-  { type: 'instagram', note: 'Профессиональный аккаунт через Instagram Login' },
-  { type: 'messenger', note: 'Страница Facebook через Facebook Login for Business' },
+  {
+    type: 'whatsapp',
+    note: 'Номер WhatsApp Business через окно Meta (Embedded Signup)',
+    href: '/channels/whatsapp',
+  },
+  {
+    type: 'instagram',
+    note: 'Профессиональный аккаунт через вход в Instagram',
+    href: '/channels/instagram',
+  },
+  {
+    type: 'messenger',
+    note: 'Страница Facebook через вход в Facebook',
+    href: '/channels/messenger',
+  },
 ];
 
 function ChannelMark({ type }: { type: ChannelType }) {
@@ -63,6 +74,14 @@ export default async function ChannelsPage() {
                 </span>
               </div>
               <ChannelStatusPill status={channel.status} />
+              {canManage && channel.status === 'error' && (
+                <Link
+                  href={catalog.find((c) => c.type === channel.type)?.href ?? '/channels'}
+                  className="text-[13px] font-medium underline underline-offset-2"
+                >
+                  Переподключить
+                </Link>
+              )}
               {canManage && channel.status !== 'disconnected' && (
                 <DisconnectButton id={channel.id} name={channel.name} />
               )}
@@ -90,18 +109,12 @@ export default async function ChannelsPage() {
                 <h2 className="font-display text-base font-semibold">{CHANNEL_NAMES[item.type]}</h2>
                 <p className="text-[13px] text-muted">{item.note}</p>
               </div>
-              {item.href ? (
-                <Link
-                  href={item.href}
-                  className="mt-auto inline-flex min-h-[38px] items-center justify-center rounded-control border border-btn bg-btn px-3.5 text-[13px] font-medium text-btn-text hover:opacity-90"
-                >
-                  {count > 0 ? 'Подключить ещё' : 'Подключить'}
-                </Link>
-              ) : (
-                <Button variant="primary" disabled className="mt-auto">
-                  Скоро (неделя 4)
-                </Button>
-              )}
+              <Link
+                href={item.href}
+                className="mt-auto inline-flex min-h-[38px] items-center justify-center rounded-control border border-btn bg-btn px-3.5 text-[13px] font-medium text-btn-text hover:opacity-90"
+              >
+                {count > 0 ? 'Подключить ещё' : 'Подключить'}
+              </Link>
             </Card>
           );
         })}

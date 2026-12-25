@@ -60,4 +60,5 @@ pnpm --filter @javob/api ai:eval    # AI quality on apps/api/eval (real APIs if 
 Week 1 base (auth, tenants, RLS, crypto, app shell, Docker/staging config) -> 2 pipeline + Telegram +
 Inbox (done: webhooks, ingest/outbound workers, Telegram bot and Business, Socket.IO /ws) -> 3 AI layer
 (done: knowledge base, templates, ai-reply worker with Claude + Voyage, drafts, handoff, eval set) ->
-4 Meta channels -> 5 polish (assignment, analytics, ops) -> 6 pilot. Details in README.md.
+4 Meta channels (in PR: WhatsApp Embedded Signup, Instagram Login, Messenger page, Meta webhooks with
+signature, delivery statuses, WhatsApp templates, HUMAN_AGENT window, Instagram token refresh) -> 5 polish (assignment, analytics, ops) -> 6 pilot. Details in README.md.

@@ -20,6 +20,7 @@ import {
   sendDraft,
   sendReply,
   updateConversation,
+  sendTemplate,
 } from '@/app/(app)/inbox/actions';
 import { Card } from '@/components/ui/card';
 import { cn } from '@/lib/cn';
@@ -53,7 +54,15 @@ function upsertMessage(list: MessageItem[], message: MessageItem): MessageItem[]
 }
 
 /** Three-column inbox from the prototype: list, chat, client card. Live through the WebSocket. */
-export function InboxClient({ initial, myUserId }: { initial: InboxInitial; myUserId: string }) {
+export function InboxClient({
+  initial,
+  myUserId,
+  canManageChannels = false,
+}: {
+  initial: InboxInitial;
+  myUserId: string;
+  canManageChannels?: boolean;
+}) {
   const [filter, setFilter] = useState(initial.filter);
   const [items, setItems] = useState(initial.page.items);
   const [nextCursor, setNextCursor] = useState(initial.page.nextCursor);
@@ -136,7 +145,17 @@ export function InboxClient({ initial, myUserId }: { initial: InboxInitial; myUs
       setMessages((list) => upsertMessage(list, message));
       if (message.direction === 'in') {
         // A new customer message also restarts the 24-hour reply window.
-        setDetail((d) => (d ? { ...d, canReply: true, lastCustomerMsgAt: message.createdAt } : d));
+        setDetail((d) =>
+          d
+            ? {
+                ...d,
+                canReply: true,
+                needsTemplate: false,
+                humanAgentWindow: false,
+                lastCustomerMsgAt: message.createdAt,
+              }
+            : d,
+        );
         if (document.visibilityState === 'visible') void markRead(message.conversationId);
       }
     },
@@ -212,9 +231,23 @@ export function InboxClient({ initial, myUserId }: { initial: InboxInitial; myUs
     if (!result.ok) {
       if (result.error.code === 'WINDOW_CLOSED')
         return 'Прошло больше 24 часов: канал не позволяет ответить';
+      if (result.error.code === 'TEMPLATE_REQUIRED')
+        return 'Прошло больше 24 часов: в WhatsApp можно отправить только шаблон';
       if (result.error.code === 'CHANNEL_DISCONNECTED')
         return 'Канал отключён: подключите его снова';
       return 'Не удалось отправить. Попробуйте ещё раз.';
+    }
+    setMessages((list) => upsertMessage(list, result.data));
+    return null;
+  }
+
+  async function sendTemplateNow(templateId: string, params: string[]): Promise<string | null> {
+    if (!detail) return null;
+    const result = await sendTemplate(detail.id, templateId, params);
+    if (!result.ok) {
+      if (result.error.code === 'VALIDATION_FAILED') return 'Заполните все параметры шаблона';
+      if (result.error.code === 'CONFLICT') return 'Meta ещё не одобрила этот шаблон';
+      return sendErrorMessage(result.error.code);
     }
     setMessages((list) => upsertMessage(list, result.data));
     return null;
@@ -299,6 +332,8 @@ export function InboxClient({ initial, myUserId }: { initial: InboxInitial; myUs
             onSend={send}
             onSendDraft={sendDraftNow}
             onRejectDraft={rejectDraftNow}
+            onSendTemplate={sendTemplateNow}
+            canManageChannels={canManageChannels}
             onMode={(mode: ConversationMode) => void patch({ mode })}
             onClose={() => void patch({ status: 'closed' })}
             onOlder={() => void loadOlder()}

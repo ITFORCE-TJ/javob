@@ -1,0 +1,61 @@
+{
+  "object": "page",
+  "entry": [
+    {
+      "id": "110000000000042",
+      "time": 1766660800000,
+      "messaging": [
+        {
+          "sender": { "id": "7200000000000501" },
+          "recipient": { "id": "110000000000042" },
+          "timestamp": 1766660800000,
+          "message": { "mid": "m_messenger_1", "text": "Добрый день, вы работаете в субботу?" }
+        },
+        {
+          "sender": { "id": "110000000000042" },
+          "recipient": { "id": "7200000000000501" },
+          "timestamp": 1766660801000,
+          "message": {
+            "mid": "m_echo_from_page_inbox",
+            "text": "Да, до 18:00",
+            "is_echo": true,
+            "app_id": 263902037430900
+          }
+        },
+        {
+          "sender": { "id": "110000000000042" },
+          "recipient": { "id": "7200000000000501" },
+          "timestamp": 1766660802000,
+          "message": {
+            "mid": "m_echo_from_javob",
+            "text": "AI ответ",
+            "is_echo": true,
+            "app_id": 1234567890123
+          }
+        },
+        {
+          "sender": { "id": "7200000000000501" },
+          "recipient": { "id": "110000000000042" },
+          "timestamp": 1766660803000,
+          "delivery": { "mids": ["m_out_1", "m_out_2"], "watermark": 1766660802500 }
+        },
+        {
+          "sender": { "id": "7200000000000501" },
+          "recipient": { "id": "110000000000042" },
+          "timestamp": 1766660804000,
+          "read": { "watermark": 1766660803500 }
+        },
+        {
+          "sender": { "id": "7200000000000501" },
+          "recipient": { "id": "110000000000042" },
+          "timestamp": 1766660805000,
+          "postback": {
+            "mid": "m_postback_1",
+            "title": "Связаться с оператором",
+            "payload": "OPERATOR"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "object": "whatsapp_business_account",
+  "entry": [
+    {
+      "id": "102290129340398",
+      "time": 1766660600,
+      "changes": [
+        {
+          "field": "message_template_status_update",
+          "value": {
+            "event": "APPROVED",
+            "message_template_id": 594425479261596,
+            "message_template_name": "order_ready",
+            "message_template_language": "ru",
+            "reason": "NONE"
+          }
+        }
+      ]
+    }
+  ]
+}

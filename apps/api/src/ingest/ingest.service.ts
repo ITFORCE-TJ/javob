@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   type ChannelType,
   type ConversationMode,
+  type DeliveryStatus,
   type NormalizedEvent,
   WS_EVENTS,
 } from '@javob/shared';
@@ -41,6 +42,15 @@ export function initialConversationMode(
   if (!aiAvailable) return 'human';
   return settings?.defaultMode ?? 'ai_draft';
 }
+
+/** Order of delivery statuses: a receipt only moves a message forward. */
+const STATUS_RANK: Record<DeliveryStatus, number> = {
+  pending: 0,
+  failed: 0,
+  sent: 1,
+  delivered: 2,
+  read: 3,
+};
 
 export type IngestOutcome = 'processed' | 'already-processed' | 'missing';
 
@@ -110,8 +120,101 @@ export class IngestService {
         await this.storeMessage(channel, ev);
         return channel.id;
       }
+      case 'status': {
+        const channel = channelIdFromUrl
+          ? await this.events.channelById(channelIdFromUrl)
+          : await this.events.channelByExternalId(type, ev.channelExternalId);
+        if (!channel) return null;
+        await this.applyStatus(channel, ev);
+        return channel.id;
+      }
+      case 'template':
+        if (ev.template) {
+          await this.events.setWaTemplateStatus(ev.template.metaTemplateId, ev.template.status);
+        }
+        return null;
       default:
-        return null; // delivery statuses arrive with the Meta channels (week 4)
+        return null;
+    }
+  }
+
+  /**
+   * Delivery receipts for our outgoing messages. A status never goes back (read stays read); a
+   * read receipt also marks earlier messages of the chat as read. Statuses of messages we do not
+   * know (sent from another app, or arriving before the send was recorded) are ignored.
+   */
+  private async applyStatus(channel: WebhookChannel, ev: NormalizedEvent): Promise<void> {
+    const status = ev.status;
+    if (!status) return;
+    const tenantId = channel.tenantId;
+    const updated = await this.prisma.withTenant(tenantId, async (tx) => {
+      let conversationId: string;
+      let upTo: Date;
+      if (ev.externalMessageId) {
+        const target = await tx.message.findFirst({
+          where: {
+            tenantId,
+            channelId: channel.id,
+            externalMessageId: ev.externalMessageId,
+            direction: 'out',
+          },
+          select: { id: true, conversationId: true, createdAt: true, deliveryStatus: true },
+        });
+        if (!target) return [];
+        if (status === 'failed') {
+          if (!['pending', 'sent'].includes(target.deliveryStatus)) return [];
+          await tx.message.update({
+            where: { id: target.id },
+            data: { deliveryStatus: 'failed', errorCode: ev.errorCode ?? 'SEND_FAILED' },
+          });
+          return [target.id];
+        }
+        if (status !== 'read') {
+          if (STATUS_RANK[status] <= STATUS_RANK[target.deliveryStatus]) return [];
+          await tx.message.update({ where: { id: target.id }, data: { deliveryStatus: status } });
+          return [target.id];
+        }
+        conversationId = target.conversationId;
+        upTo = target.createdAt;
+      } else {
+        if (ev.watermark === undefined || status === 'failed') return [];
+        const conversation = await tx.conversation.findFirst({
+          where: { tenantId, channelId: channel.id, externalChatId: ev.externalChatId },
+          orderBy: { createdAt: 'desc' },
+          select: { id: true },
+        });
+        if (!conversation) return [];
+        conversationId = conversation.id;
+        upTo = new Date(ev.watermark);
+      }
+      const lower = (Object.keys(STATUS_RANK) as (keyof typeof STATUS_RANK)[]).filter(
+        (s) => s !== 'pending' && s !== 'failed' && STATUS_RANK[s] < STATUS_RANK[status],
+      );
+      const rows = await tx.message.findMany({
+        where: {
+          tenantId,
+          conversationId,
+          direction: 'out',
+          isDraft: false,
+          createdAt: { lte: upTo },
+          deliveryStatus: { in: lower },
+          externalMessageId: { not: null },
+        },
+        select: { id: true },
+        orderBy: { createdAt: 'desc' },
+        take: 200,
+      });
+      if (rows.length === 0) return [];
+      const ids = rows.map((r) => r.id);
+      await tx.message.updateMany({ where: { id: { in: ids } }, data: { deliveryStatus: status } });
+      return ids;
+    });
+    if (updated.length === 0) return;
+    const rows = await this.prisma.withTenant(tenantId, (tx) =>
+      tx.message.findMany({ where: { tenantId, id: { in: updated } } }),
+    );
+    for (const row of rows) {
+      await this.realtime.publish(tenantId, WS_EVENTS.messageStatus, toMessageItem(row));
     }
   }
 

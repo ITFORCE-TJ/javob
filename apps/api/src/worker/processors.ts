@@ -129,11 +129,18 @@ export async function startWorkers(
       { pattern: '30 3 * * *' },
       { name: 'purge-webhook-events' },
     );
+    await queues.maintenance.upsertJobScheduler(
+      'refresh-instagram-tokens',
+      { pattern: '0 4 * * *' },
+      { name: 'refresh-instagram-tokens' },
+    );
     workers.push(
       new Worker(
         QUEUES.maintenance,
         async (job) => {
           if (job.name === 'purge-webhook-events') await maintenance.purgeWebhookEvents();
+          else if (job.name === 'refresh-instagram-tokens')
+            await maintenance.refreshInstagramTokens();
           else await maintenance.sweepWebhookEvents();
         },
         { connection: connection(), concurrency: 1 },

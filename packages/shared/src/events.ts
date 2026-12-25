@@ -8,9 +8,10 @@ export interface NormalizedEvent {
   /**
    * message = customer wrote; echo = the business itself wrote from its own app (shown, never sent
    * to the AI); status = delivery receipt; connection = a channel was connected or changed (Telegram
-   * Business); link = a company owner opened the shared bot with a link token (Telegram Business).
+   * Business); link = a company owner opened the shared bot with a link token (Telegram Business);
+   * template = Meta reviewed a WhatsApp message template (approved, rejected...).
    */
-  kind: 'message' | 'status' | 'echo' | 'connection' | 'link';
+  kind: 'message' | 'status' | 'echo' | 'connection' | 'link' | 'template';
   /** phone_number_id, page_id, ig_id, bot id or business_connection id */
   channelExternalId: string;
   /** wa_id, PSID, IGSID, Telegram user id */
@@ -20,6 +21,13 @@ export interface NormalizedEvent {
   text?: string;
   attachments?: NormalizedAttachment[];
   status?: Exclude<DeliveryStatus, 'pending'>;
+  /**
+   * kind = 'status' without externalMessageId (Messenger): every outgoing message of the chat sent
+   * at or before this Unix time in ms has reached this status.
+   */
+  watermark?: number;
+  /** kind = 'status', status = 'failed': the channel's error code (e.g. WhatsApp 131047). */
+  errorCode?: string;
   profileName?: string;
   /** Username or handle on the channel, e.g. "@aziz" (Telegram). */
   handle?: string;
@@ -29,6 +37,12 @@ export interface NormalizedEvent {
   connection?: { enabled: boolean; canReply: boolean; ownerName?: string };
   /** kind = 'link': the token from `/start <token>`. */
   linkToken?: string;
+  /** kind = 'template': Meta's template id and the review result. */
+  template?: {
+    metaTemplateId: string;
+    status: 'approved' | 'rejected' | 'pending';
+    reason?: string;
+  };
 }
 
 export interface NormalizedAttachment {
@@ -46,6 +60,11 @@ export interface OutboundMessage {
   attachments?: OutboundAttachment[];
   /** WhatsApp template, required outside the 24-hour window */
   template?: { name: string; language: string; params: string[] };
+  /**
+   * Messenger / Instagram: an operator answers 24 hours to 7 days after the customer's last
+   * message; sent with the HUMAN_AGENT tag.
+   */
+  humanAgent?: boolean;
 }
 
 /** A file sent by URL (the channel downloads it). The text, if any, becomes its caption. */

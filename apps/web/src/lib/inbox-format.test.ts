@@ -3,6 +3,7 @@ import {
   initials,
   matchesFilter,
   previewText,
+  previewTemplate,
   sendErrorText,
   sortConversations,
   timeLabel,
@@ -73,7 +74,13 @@ describe('inbox-format', () => {
   });
 
   it('sendErrorText explains known codes', () => {
-    expect(sendErrorText('BLOCKED')).toBe('клиент заблокировал бота');
+    expect(sendErrorText('BLOCKED')).toBe('клиент заблокировал канал или недоступен');
     expect(sendErrorText('X')).toBe('не удалось отправить');
+  });
+
+  it('previewTemplate fills {{n}} and keeps empty ones visible', () => {
+    expect(previewTemplate('Заказ {{1}} готов до {{2}}', ['1234', ''])).toBe(
+      'Заказ 1234 готов до {{2}}',
+    );
   });
 });

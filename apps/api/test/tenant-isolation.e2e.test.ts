@@ -281,6 +281,57 @@ describe('Tenant isolation (e2e)', () => {
       await http.delete(`${conv}/draft`).set(bearer(a)).expect(404);
     });
 
+    it("tenant B's WhatsApp templates cannot be listed, synced or sent by tenant A", async () => {
+      const http = request(app.getHttpServer());
+      const waChannel = (tenantId: string) => ({
+        tenantId,
+        type: 'whatsapp' as const,
+        mode: 'cloud' as const,
+        externalId: uniq('wa'),
+        name: 'WhatsApp',
+      });
+      const bTemplate = await prisma.withTenant(b.tenant.id, async (tx) => {
+        const channel = await tx.channel.create({ data: waChannel(b.tenant.id) });
+        return tx.waTemplate.create({
+          data: {
+            tenantId: b.tenant.id,
+            channelId: channel.id,
+            name: 'b_only',
+            language: 'ru',
+            category: 'utility',
+            status: 'approved',
+            components: [{ type: 'BODY', text: 'B' }],
+          },
+        });
+      });
+      const aConversation = await prisma.withTenant(a.tenant.id, async (tx) => {
+        const channel = await tx.channel.create({ data: waChannel(a.tenant.id) });
+        const contact = await tx.contact.create({ data: { tenantId: a.tenant.id } });
+        return tx.conversation.create({
+          data: {
+            tenantId: a.tenant.id,
+            contactId: contact.id,
+            channelId: channel.id,
+            externalChatId: uniq('wa-chat'),
+            lastCustomerMsgAt: new Date(),
+          },
+        });
+      });
+      await http
+        .get(`/api/v1/channels/${bTemplate.channelId}/wa-templates`)
+        .set(bearer(a))
+        .expect(404);
+      await http
+        .post(`/api/v1/channels/${bTemplate.channelId}/wa-templates/sync`)
+        .set(bearer(a))
+        .expect(404);
+      await http
+        .post(`/api/v1/conversations/${aConversation.id}/messages`)
+        .set(bearer(a))
+        .send({ template: { templateId: bTemplate.id, params: [] } })
+        .expect(404);
+    });
+
     it('a body cannot pick the tenant: users are always created in the caller company', async () => {
       const res = await request(app.getHttpServer())
         .post('/api/v1/users')
