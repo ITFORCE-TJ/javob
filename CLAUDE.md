@@ -19,6 +19,7 @@ pnpm monorepo, Node 22, TypeScript 6 (strict).
 pnpm install
 pnpm db:up                          # docker compose: postgres+pgvector, redis, minio
 cp apps/api/.env.example apps/api/.env && cp apps/web/.env.example apps/web/.env.local
+# fill JWT_ACCESS_SECRET, JWT_REFRESH_SECRET, SECRETS_ENCRYPTION_KEY in apps/api/.env
 pnpm --filter @javob/shared build
 pnpm db:generate && pnpm db:deploy  # prisma client + migrations
 pnpm dev                            # api :4000, web :3000
@@ -30,7 +31,8 @@ pnpm --filter @javob/api test:e2e   # needs postgres + redis
 ## Rules that matter most
 
 - Tenant comes only from the JWT (or the resolved channel in workers); every query filters
-  `tenant_id`; RLS from week 1.
+  `tenant_id` and runs in `prisma.withTenant(...)`; RLS is on and the app connects as `javob_app`.
+- Routes need an access token unless `@Public()`; use `@Auth()` and `@Roles()`.
 - Webhook handlers only verify, store in `webhook_events`, enqueue and return 200.
 - Channel secrets are stored encrypted, never logged or returned.
 - Prices, terms and addresses in AI replies come only from templates.
@@ -50,5 +52,5 @@ pnpm --filter @javob/api test:e2e   # needs postgres + redis
 
 ## Roadmap
 
-Week 1 base (auth, tenants, RLS, crypto, app shell) -> 2 pipeline + Telegram -> 3 AI layer ->
+Week 1 base (auth, tenants, RLS, crypto, app shell, Docker/staging config) -> 2 pipeline + Telegram -> 3 AI layer ->
 4 Meta channels -> 5 polish (assignment, analytics, ops) -> 6 pilot. Details in README.md.

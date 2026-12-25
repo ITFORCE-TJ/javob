@@ -3,6 +3,9 @@
   "version": "0.0.0",
   "private": true,
   "description": "Javob backend: REST API, webhooks, WebSocket and BullMQ worker (NestJS)",
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "build": "pnpm db:generate && nest build",
     "dev": "nest start --watch",

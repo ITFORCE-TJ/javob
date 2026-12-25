@@ -15,7 +15,7 @@ Next.js 16 app router, React 19, Tailwind CSS 4 (CSS-first config in `src/app/gl
 fonts Inter (text) + Onest (headings, numbers) via `next/font/google` with Cyrillic subsets.
 
 ```
-src/app/(auth)/login        signed-out pages
+src/app/(auth)/login        signed-out pages (login, register)
 src/app/(app)/layout.tsx    signed-in shell: <Sidebar/> + main (max-w 1480px)
 src/app/(app)/<screen>/     one folder per prototype screen
 src/components/ui/          Button, Card, Pill, Field ... (the kit)
@@ -57,7 +57,10 @@ that mapping in every new screen (pills, mode switch, inbox badges).
 - Accessibility: real `<button>`/`<a>`/`<label>`, focus rings (`focus-visible:ring-ai/25`),
   touch targets >= 38px, pages usable at phone width (sidebar wraps above content).
 - Prefer server components; add `'use client'` only for interactivity (theme toggle, inbox).
-- Data: call the API through `lib/api.ts`. The tenant is never passed from the client.
+- Data: load signed-in data in server components with `serverApi()` (`lib/session.ts`), which
+  sends the access token from the httpOnly cookie. Browser code never sees tokens; auth goes
+  through the route handlers in `app/api/auth/*`, and `src/proxy.ts` refreshes the session and
+  guards pages. The tenant is never passed from the client.
 - Realtime (week 2): one Socket.IO client in a provider; events from `WS_EVENTS`.
 
 ## Screen notes from the prototype
