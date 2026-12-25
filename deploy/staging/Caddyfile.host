@@ -1,0 +1,26 @@
+# Blocks for a Caddy that already runs on the server (docker-compose.host-caddy.yml variant).
+# Append to /etc/caddy/Caddyfile, replace the two domains with APP_DOMAIN and API_DOMAIN from .env,
+# then: sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy
+#
+# `import common` expects a (common) snippet in that Caddyfile (compression, headers, logs, body
+# size of at least 15MB for knowledge-base uploads). Without one, replace the line with
+# `encode zstd gzip`.
+
+app.example.tj {
+	import common
+	reverse_proxy 127.0.0.1:3200
+}
+
+api.example.tj {
+	import common
+
+	# Prometheus metrics stay off the internet; scrape http://127.0.0.1:4200/metrics on the server.
+	@metrics path /metrics /metrics/*
+	respond @metrics 403
+
+	# REST, webhooks (Telegram, Meta) and Socket.IO on /ws (Caddy proxies WebSocket upgrades as is).
+	# One forwarded address: the connecting client (the API trusts exactly one proxy hop).
+	reverse_proxy 127.0.0.1:4200 {
+		header_up X-Forwarded-For {remote_host}
+	}
+}

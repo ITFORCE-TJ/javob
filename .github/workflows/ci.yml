@@ -118,3 +118,14 @@ jobs:
         run: |
           sed -E 's/^([A-Z_]+)=$/\1=ci-placeholder/' .env.example > .env
           docker compose config --quiet
+
+      - name: Host-Caddy variant is valid (no caddy container, web and API on loopback)
+        working-directory: deploy/staging
+        run: |
+          files="-f docker-compose.yml -f docker-compose.host-caddy.yml"
+          docker compose $files config --quiet
+          if docker compose $files config --services | grep -qx caddy; then exit 1; fi
+          docker compose $files config | grep -q 'host_ip: 127.0.0.1'
+          printf '(common) {\n\tencode zstd gzip\n}\n\n' | cat - Caddyfile.host > /tmp/Caddyfile
+          docker run --rm -v /tmp/Caddyfile:/etc/caddy/Caddyfile:ro caddy:2-alpine \
+            caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
