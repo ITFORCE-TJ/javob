@@ -143,6 +143,37 @@ pnpm --filter @javob/api ai:eval   # берёт провайдеров из apps
 Готово, когда верно не меньше 70%, ни одного придуманного числа и ни одного неуверенного ответа,
 отправленного клиенту.
 
+## WhatsApp, Instagram, Messenger (неделя 4)
+
+Все три канала идут через одно приложение Meta (тип Business). Пока Meta не проверила бизнес и
+не одобрила права (App Review), приложение работает в режиме разработки: подключаются только
+аккаунты людей, у которых есть роль в приложении (администратор, разработчик, тестировщик).
+
+1. В `apps/api/.env` заполните `META_APP_ID`, `META_APP_SECRET`, `META_VERIFY_TOKEN`,
+   `META_WA_CONFIG_ID`, `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET`, `PUBLIC_WEB_URL` (откуда
+   брать каждое значение, написано в `.env.example`). `PUBLIC_API_URL` должен быть публичным
+   HTTPS-адресом (туннель или staging).
+2. В приложении Meta укажите вебхуки (Verify token = `META_VERIFY_TOKEN`):
+   - WhatsApp: `<PUBLIC_API_URL>/webhooks/meta/whatsapp`, поля `messages`,
+     `message_template_status_update`;
+   - Instagram: `<PUBLIC_API_URL>/webhooks/meta/instagram`, поля `messages`,
+     `messaging_postbacks`, `messaging_seen`;
+   - Messenger: `<PUBLIC_API_URL>/webhooks/meta/messenger`, поля `messages`,
+     `messaging_postbacks`, `message_deliveries`, `message_reads`, `message_echoes`.
+3. Адреса возврата после входа: `<PUBLIC_API_URL>/oauth/instagram/callback` (Instagram Login) и
+   `<PUBLIC_API_URL>/oauth/facebook/callback` (Facebook Login for Business); домен веба в
+   Allowed domains для JavaScript SDK (окно WhatsApp Embedded Signup).
+4. В вебе: Каналы → WhatsApp / Instagram / Messenger → «Подключить».
+
+Как это устроено: подпись `X-Hub-Signature-256` проверяется по сырому телу запроса; событие
+сохраняется в `webhook_events` и уходит в очередь `ingest`, канал определяется по
+`phone_number_id`, ID аккаунта Instagram или ID страницы. Статусы доставки двигают сообщение
+вперёд (отправлено → доставлено → прочитано). WhatsApp после 24 часов принимает только
+одобренный шаблон (шаблоны копируются из WhatsApp Manager, экран Inbox предлагает выбрать
+шаблон). В Messenger и Instagram оператор может ответить до 7 дней с меткой HUMAN_AGENT, AI
+отвечает только в первые 24 часа. Токен Instagram живёт 60 дней, очередь `maintenance`
+продлевает его каждую ночь. Тесты идут против фейкового Graph API (`apps/api/test/meta-mock.ts`).
+
 ## Docker и staging
 
 `apps/api/Dockerfile` (API, воркер и разовый запуск миграций), `apps/web/Dockerfile` (Next.js
@@ -172,8 +203,8 @@ standalone). Конфигурация staging на одном сервере с 
 | 0      | Каркас: монорепо, Docker Compose, схема БД и миграция, health, CI, скилы                                                                      | готово |
 | 1      | Регистрация компании, вход (JWT access+refresh, scrypt), роли, RLS, шифрование секретов, вход в кабинете, тест изоляции, Dockerfile и staging | готово |
 | 2      | Конвейер сообщений (вебхуки → очереди), адаптер Telegram (бот и Business), WebSocket, Inbox                                                   | готово |
-| 3      | AI: база знаний, RAG на pgvector, шаблоны, режимы ai/ai_draft/human, передача оператору, тестовый набор                                       | в PR   |
-| 4      | WhatsApp (Embedded Signup), Instagram, Messenger, окно 24 часа                                                                                |        |
+| 3      | AI: база знаний, RAG на pgvector, шаблоны, режимы ai/ai_draft/human, передача оператору, тестовый набор                                       | готово |
+| 4      | WhatsApp (Embedded Signup), Instagram, Messenger, окно 24 часа                                                                                | в PR   |
 | 5      | Назначение диалогов, карточка клиента, аналитика, бэкапы, мониторинг, нагрузочный тест                                                        |        |
 | 6      | Пилот с 3 компаниями                                                                                                                          |        |
 
