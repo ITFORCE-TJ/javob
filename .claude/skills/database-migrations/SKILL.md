@@ -57,28 +57,37 @@ pnpm prisma migrate diff --from-config-datasource --to-schema prisma/schema.pris
 
 The only expected output is that one DROP INDEX.
 
-## Row Level Security (week 1 pattern)
+## Row Level Security (in place since week 1)
+
+Migration `*_auth_rls` enabled RLS on `tenants` and every tenant-owned table with one policy:
 
 ```sql
 ALTER TABLE "contacts" ENABLE ROW LEVEL SECURITY;
-ALTER TABLE "contacts" FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON "contacts"
-  USING (tenant_id = current_setting('app.tenant_id', true)::uuid)
-  WITH CHECK (tenant_id = current_setting('app.tenant_id', true)::uuid);
+  USING (tenant_id = app_current_tenant())
+  WITH CHECK (tenant_id = app_current_tenant());
 ```
 
-The app connects as a non-owner role (`javob_app`) so policies apply; migrations run as the
-owner. Request code sets the tenant per transaction:
+- `app_current_tenant()` = `NULLIF(current_setting('app.tenant_id', true), '')::uuid` (after a
+  transaction-local `set_config` the setting reads back as `''`, hence NULLIF).
+- Roles: migrations run as the table owner (`MIGRATION_DATABASE_URL`, `javob` locally). The API
+  and worker connect as `javob_app` (`DATABASE_URL`): not owner, not superuser, no BYPASSRLS, so
+  policies apply. RLS is ENABLEd, not FORCEd: the owner bypasses it, which migrations and
+  SECURITY DEFINER helpers (e.g. `auth_login_candidates(email)` for login before the tenant is
+  known) rely on. `ALTER DEFAULT PRIVILEGES` grants `javob_app` access to new tables.
+- Request code: `prisma.withTenant(auth.tenantId, async (tx) => ...)` (sets `app.tenant_id` in a
+  transaction). Outside it the app sees **no** tenant rows. Still filter `tenantId` in queries.
+- A new tenant's id must be known before the insert: `uuidv7()` from `src/common/uuid7.ts`.
 
-```ts
-await prisma.$transaction(async (tx) => {
-  await tx.$executeRaw`SELECT set_config('app.tenant_id', ${tenantId}, true)`;
-  return handler(tx);
-});
-```
+**Every new tenant-owned table** needs in its migration:
+`ALTER TABLE ... ENABLE ROW LEVEL SECURITY;` + the `tenant_isolation` policy above, and its name
+in `TENANT_TABLES` in `apps/api/test/tenant-isolation.e2e.test.ts` (the test fails otherwise).
 
-`webhook_events.tenant_id` is nullable (unknown at receive time); its policy allows inserts with
-null tenant for the webhook role only.
+`webhook_events.tenant_id` is NULL until the channel is resolved; week 2 adds a separate webhook
+DB role and policy for that (javob_app cannot see unresolved events).
+
+Known gap: foreign keys are checked without RLS, so code must never take a related id (contact,
+channel...) from a request without loading it inside `withTenant` first.
 
 ## Raw SQL
 

@@ -10,6 +10,8 @@ export interface FieldProps extends InputHTMLAttributes<HTMLInputElement> {
 export function Field({ label, hint, className, id, ...props }: FieldProps) {
   const autoId = useId();
   const inputId = id ?? autoId;
+  const hintId = hint ? `${inputId}-hint` : undefined;
+  const invalid = props['aria-invalid'] === true || props['aria-invalid'] === 'true';
   return (
     <div className="flex flex-col gap-1.5">
       <label htmlFor={inputId} className="text-[13px] font-medium">
@@ -19,11 +21,17 @@ export function Field({ label, hint, className, id, ...props }: FieldProps) {
         id={inputId}
         className={cn(
           'h-10 rounded-control border border-line bg-panel px-3 text-[13.5px] text-text outline-none focus-visible:border-ai focus-visible:ring-2 focus-visible:ring-ai/25',
+          invalid && 'border-bad',
           className,
         )}
+        aria-describedby={hintId}
         {...props}
       />
-      {hint && <p className="text-xs text-muted">{hint}</p>}
+      {hint && (
+        <p id={hintId} className={cn('text-xs', invalid ? 'text-bad' : 'text-muted')}>
+          {hint}
+        </p>
+      )}
     </div>
   );
 }

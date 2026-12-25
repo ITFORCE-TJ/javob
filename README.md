@@ -35,7 +35,8 @@ packages/
 ```bash
 pnpm install
 pnpm db:up                                   # Postgres+pgvector :5432, Redis :6379, MinIO :9000/:9001
-cp apps/api/.env.example apps/api/.env
+cp apps/api/.env.example apps/api/.env      # впишите JWT_ACCESS_SECRET, JWT_REFRESH_SECRET,
+                                             # SECRETS_ENCRYPTION_KEY (команда в файле)
 cp apps/web/.env.example apps/web/.env.local
 pnpm --filter @javob/shared build
 pnpm db:generate
@@ -45,7 +46,31 @@ pnpm --filter @javob/api dev:worker          # воркер (в отдельно
 ```
 
 Проверка: `http://localhost:4000/health` и `http://localhost:4000/health/ready`
-(показывает состояние Postgres и Redis), веб `http://localhost:3000/inbox`.
+(показывает состояние Postgres и Redis), веб `http://localhost:3000/register` (создать компанию)
+и `http://localhost:3000/login`.
+
+API подключается к базе как роль `javob_app` (без прав владельца, к ней применяется Row Level
+Security), миграции идут от владельца `javob` (`MIGRATION_DATABASE_URL`). Docker создаёт
+`javob_app` при первом запуске тома. Если том Postgres создан до недели 1, один раз выполните
+`pnpm db:app-role`.
+
+## Вход и компании
+
+- `POST /api/v1/auth/register` — новая компания и её владелец; `login`, `refresh` (токен
+  меняется при каждом обновлении), `logout`, `GET me`, `change-password`.
+- Роли: владелец (всё), администратор (добавляет и меняет операторов), оператор.
+  `GET/POST/PATCH/DELETE /api/v1/users` — команда своей компании.
+- Компания берётся только из токена. Каждый запрос к данным идёт через
+  `prisma.withTenant(tenantId, tx => ...)`, а политики RLS не дают увидеть чужие строки даже
+  при ошибке в коде. Тест: `apps/api/test/tenant-isolation.e2e.test.ts`.
+- Веб хранит токены в httpOnly-cookie (JavaScript страницы их не видит), `src/proxy.ts`
+  продлевает сессию до отрисовки страницы.
+
+## Docker и staging
+
+`apps/api/Dockerfile` (API, воркер и разовый запуск миграций), `apps/web/Dockerfile` (Next.js
+standalone). Конфигурация staging на одном сервере с HTTPS через Caddy:
+`deploy/staging/` (инструкция в `deploy/staging/README.md`). Пока не развёрнута.
 
 ## Команды
 
@@ -60,18 +85,19 @@ pnpm --filter @javob/api dev:worker          # воркер (в отдельно
 | `pnpm db:migrate`                   | новая миграция (см. `.claude/skills/database-migrations`) |
 | `pnpm db:deploy`                    | применить миграции                                        |
 | `pnpm db:studio`                    | Prisma Studio                                             |
+| `pnpm db:app-role`                  | создать роль `javob_app` в старом томе Postgres           |
 
 ## План по неделям
 
-| Неделя | Что                                                                                                                                             | Статус |
-| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
-| 0      | Каркас: монорепо, Docker Compose, схема БД и миграция, health, CI, скилы                                                                        | готово |
-| 1      | Регистрация компании, вход (JWT access+refresh, argon2id), роли, RLS, шифрование секретов, каркас кабинета, тест изоляции, Dockerfile и staging | дальше |
-| 2      | Конвейер сообщений (вебхуки → очереди), адаптер Telegram (бот и Business), WebSocket, Inbox                                                     |        |
-| 3      | AI: база знаний, RAG на pgvector, шаблоны, режимы ai/ai_draft/human, передача оператору                                                         |        |
-| 4      | WhatsApp (Embedded Signup), Instagram, Messenger, окно 24 часа                                                                                  |        |
-| 5      | Назначение диалогов, карточка клиента, аналитика, бэкапы, мониторинг, нагрузочный тест                                                          |        |
-| 6      | Пилот с 3 компаниями                                                                                                                            |        |
+| Неделя | Что                                                                                                                                           | Статус |
+| ------ | --------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| 0      | Каркас: монорепо, Docker Compose, схема БД и миграция, health, CI, скилы                                                                      | готово |
+| 1      | Регистрация компании, вход (JWT access+refresh, scrypt), роли, RLS, шифрование секретов, вход в кабинете, тест изоляции, Dockerfile и staging | в PR   |
+| 2      | Конвейер сообщений (вебхуки → очереди), адаптер Telegram (бот и Business), WebSocket, Inbox                                                   | дальше |
+| 3      | AI: база знаний, RAG на pgvector, шаблоны, режимы ai/ai_draft/human, передача оператору                                                       |        |
+| 4      | WhatsApp (Embedded Signup), Instagram, Messenger, окно 24 часа                                                                                |        |
+| 5      | Назначение диалогов, карточка клиента, аналитика, бэкапы, мониторинг, нагрузочный тест                                                        |        |
+| 6      | Пилот с 3 компаниями                                                                                                                          |        |
 
 Задачи владельца, которые идут параллельно с кодом (не зависят от разработчиков): Meta
 Business Portfolio и верификация бизнеса, приложение Meta, страницы политики

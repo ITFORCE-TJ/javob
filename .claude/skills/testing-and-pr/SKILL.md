@@ -33,8 +33,11 @@ lint, typecheck, unit tests, migrations, e2e, build. A PR merges only with CI gr
 
 Always-required tests:
 
-- **Tenant isolation** (from week 1): a user of company A gets none of company B's objects, for
-  every new endpoint and table.
+- **Tenant isolation**: a user of company A gets none of company B's objects, for every new
+  endpoint and table. Add new tables to `TENANT_TABLES` and new endpoints to the API section of
+  `test/tenant-isolation.e2e.test.ts`. Helpers for e2e (`createTestApp`, `registerCompany`,
+  `bearer`, `deleteTenants`) are in `test/helpers.ts`; tests run as `javob_app`, so seed data
+  inside `prisma.withTenant(...)`.
 - **Idempotency** for anything fed by webhooks (duplicate event -> one row).
 - **Signature checks** for every webhook (valid, invalid, missing).
 - Bug fix -> a test that fails before the fix.

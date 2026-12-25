@@ -7,6 +7,7 @@ export default defineConfig({
     path: 'prisma/migrations',
   },
   datasource: {
-    url: env('DATABASE_URL'),
+    // Migrations need the table owner; the app itself connects as javob_app (DATABASE_URL).
+    url: process.env.MIGRATION_DATABASE_URL ?? env('DATABASE_URL'),
   },
 });

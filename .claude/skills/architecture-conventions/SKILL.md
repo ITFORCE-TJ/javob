@@ -36,8 +36,9 @@ apps/web/src/    app router pages, components/ui (UI kit), lib (api client)
 packages/shared/ enums, NormalizedEvent, queue names, error codes, health types
 ```
 
+Done in week 1: `auth`, `users`, `crypto` (AES-256-GCM secrets), `audit` helper.
 Planned modules (add them in this order, each with its own folder and module file):
-`auth`, `tenants`, `users`, `crypto` (AES-256-GCM secrets), `channels` + `channels/adapters/*`,
+`channels` + `channels/adapters/*`,
 `webhooks`, `ingest`, `conversations`, `messages`, `realtime` (Socket.IO gateway),
 `templates`, `knowledge`, `ai`, `outbound`, `analytics`, `audit`.
 
@@ -46,11 +47,25 @@ Planned modules (add them in this order, each with its own folder and module fil
 - Every table except `tenants` has `tenant_id`. Every query in request code filters by it.
 - The tenant comes **only from the JWT** (or, in the worker, from the resolved channel). Never
   accept `tenantId` from a body, query or header.
-- Week 1 enables Postgres Row Level Security: request code runs inside
+- Postgres Row Level Security is on (week 1): request code runs inside
   `prisma.withTenant(tenantId, tx => ...)`, which does
-  `SELECT set_config('app.tenant_id', $1, true)` in a transaction. Webhook receivers that do not
-  know the tenant yet use a separate DB role that may only read `channels` and write
-  `webhook_events`.
+  `SELECT set_config('app.tenant_id', $1, true)` in a transaction. Outside it the app role sees
+  no tenant rows. Webhook receivers that do not know the tenant yet will use a separate DB role
+  (week 2) that may only read `channels` and write `webhook_events`.
+
+## Auth (week 1)
+
+- Every route needs `Authorization: Bearer <access JWT>` unless decorated `@Public()`
+  (global `JwtAuthGuard`, which re-reads the user so role changes and removals apply at once).
+- `@Roles('owner', 'admin')` for coarse checks (global `RolesGuard`); finer rules in a policy
+  file (see `users/users.policy.ts`). Get the caller with `@Auth() auth: AuthContext`
+  (`userId`, `tenantId`, `role`) and pass `auth.tenantId` to `withTenant`.
+- Validate bodies with `new ZodValidationPipe(schema)` (zod is already a dependency).
+- Write `writeAudit(tx, {...})` for security-relevant changes, inside the same transaction.
+- Passwords: scrypt (`auth/password.ts`). Refresh tokens: JWT with `jti` = `refresh_tokens.id`,
+  rotated on every refresh, SHA-256 stored, reuse after the 30 s leeway revokes all sessions.
+- Channel secrets: `SecretsCryptoService.encryptJson(value, "channel:<id>")`, then store
+  `ciphertext` in `channels.credentials` and `keyVersion` in `credentials_key_ver`.
 - Every new tenant-owned table needs: `tenant_id` column + FK, an index starting with
   `tenant_id`, an RLS policy, and a line in the tenant-isolation e2e test.
 - Knowledge search always filters `tenant_id` (one company's AI never sees another's documents).

@@ -16,6 +16,7 @@
     "test": "pnpm -r test",
     "db:up": "docker compose up -d postgres redis minio",
     "db:down": "docker compose down",
+    "db:app-role": "docker compose exec -T postgres psql -U javob -d javob -f /docker-entrypoint-initdb.d/01-app-role.sql",
     "db:migrate": "pnpm --filter @javob/api db:migrate",
     "db:deploy": "pnpm --filter @javob/api db:deploy",
     "db:generate": "pnpm --filter @javob/api db:generate",

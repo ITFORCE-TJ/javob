@@ -36,7 +36,10 @@ jobs:
           --health-interval 5s --health-timeout 3s --health-retries 10
 
     env:
-      DATABASE_URL: postgresql://javob:javob@localhost:5432/javob?schema=public
+      # The app and e2e tests connect as javob_app (Row Level Security applies);
+      # migrations run as the owner `javob`.
+      DATABASE_URL: postgresql://javob_app:javob_app@localhost:5432/javob?schema=public
+      MIGRATION_DATABASE_URL: postgresql://javob:javob@localhost:5432/javob?schema=public
       REDIS_URL: redis://localhost:6379
       NEXT_TELEMETRY_DISABLED: '1'
 
@@ -64,6 +67,11 @@ jobs:
       - name: Unit tests
         run: pnpm test
 
+      - name: Create the application database role
+        env:
+          PGPASSWORD: javob
+        run: psql -h localhost -U javob -d javob -v ON_ERROR_STOP=1 -f docker/postgres/init/01-app-role.sql
+
       - name: Apply migrations
         run: pnpm db:deploy
 
@@ -72,3 +80,35 @@ jobs:
 
       - name: Build
         run: pnpm build
+
+  docker:
+    name: Docker images and staging config
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build API image
+        run: docker build -f apps/api/Dockerfile --target runtime -t javob-api:ci .
+
+      - name: Build migration image
+        run: docker build -f apps/api/Dockerfile --target migrate -t javob-migrate:ci .
+
+      - name: Build web image
+        run: >-
+          docker build -f apps/web/Dockerfile
+          --build-arg NEXT_PUBLIC_API_URL=https://api.staging.example.tj -t javob-web:ci .
+
+      - name: API image starts and checks its config
+        # Without env it must stop with a readable list of missing variables, not crash on import.
+        run: |
+          set +e
+          out=$(docker run --rm javob-api:ci 2>&1); code=$?
+          echo "$out" | tail -n 20
+          test $code -ne 0 && echo "$out" | grep -q 'Invalid environment variables'
+
+      - name: Staging compose file is valid
+        working-directory: deploy/staging
+        run: |
+          sed -E 's/^([A-Z_]+)=$/\1=ci-placeholder/' .env.example > .env
+          docker compose config --quiet

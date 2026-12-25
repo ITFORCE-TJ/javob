@@ -24,7 +24,8 @@ export function toApiError(status: number, body: unknown): ApiError {
 }
 
 /**
- * Typed fetch for REST /api/v1. Week 1 adds the access token and refresh-on-401.
+ * Typed fetch for REST /api/v1 from the browser. Signed-in data is loaded on the server with
+ * `serverApi` (lib/session.ts), which sends the access token from the httpOnly cookie.
  * The tenant always comes from the token on the server, never from a parameter here.
  */
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
