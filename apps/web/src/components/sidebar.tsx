@@ -1,8 +1,9 @@
 'use client';
 
+import { type MeResponse, type UserRole } from '@javob/shared';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
-import type { ReactNode } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
+import { type ReactNode, useState } from 'react';
 import { icons } from '@/components/icons';
 import { Logo } from '@/components/logo';
 import { cn } from '@/lib/cn';
@@ -36,7 +37,13 @@ const sections: { title: string; items: NavItem[] }[] = [
   },
 ];
 
-export function Sidebar() {
+const ROLE_LABELS: Record<UserRole, string> = {
+  owner: 'Владелец',
+  admin: 'Администратор',
+  operator: 'Оператор',
+};
+
+export function Sidebar({ account }: { account: MeResponse }) {
   const pathname = usePathname();
   return (
     <aside className="flex flex-[1_1_248px] flex-col gap-[22px] bg-side px-3.5 py-[18px] text-side-text md:max-w-[272px]">
@@ -85,6 +92,53 @@ export function Sidebar() {
           </div>
         ))}
       </nav>
+      <AccountBlock account={account} />
     </aside>
+  );
+}
+
+function AccountBlock({ account }: { account: MeResponse }) {
+  const router = useRouter();
+  const [pending, setPending] = useState(false);
+
+  async function logout() {
+    setPending(true);
+    await fetch('/api/auth/logout', { method: 'POST' }).catch(() => undefined);
+    router.replace('/login');
+    router.refresh();
+  }
+
+  const initials = account.user.name
+    .split(/\s+/)
+    .map((part) => part[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+
+  return (
+    <div className="mt-auto flex flex-col gap-2.5 border-t border-white/10 px-1.5 pt-3.5">
+      <div className="flex items-center gap-2.5">
+        <span
+          aria-hidden="true"
+          className="flex size-9 shrink-0 items-center justify-center rounded-full bg-side-active text-[13px] font-semibold text-white"
+        >
+          {initials}
+        </span>
+        <div className="min-w-0">
+          <div className="truncate text-[13.5px] font-medium text-white">{account.user.name}</div>
+          <div className="truncate text-xs text-side-muted">
+            {ROLE_LABELS[account.user.role]} · {account.tenant.name}
+          </div>
+        </div>
+      </div>
+      <button
+        type="button"
+        onClick={logout}
+        disabled={pending}
+        className="flex min-h-[38px] items-center rounded-[9px] px-2.5 text-left text-[13.5px] font-medium hover:bg-side-hover hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ai/40 disabled:opacity-60"
+      >
+        {pending ? 'Выходим…' : 'Выйти'}
+      </button>
+    </div>
   );
 }
