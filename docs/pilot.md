@@ -117,7 +117,7 @@ docker compose ps                          # migrate: exited (0); api, web: heal
 
 ```bash
 docker compose run --rm api node dist/scripts/pilot-report.js \
-  --tenant <id компании> --tenant <id> --tenant <id> --days 1 > /root/pilot/report-$(date +%F).md
+  --tenant <id компании> --tenant <id> --tenant <id> --days 1 > ~/pilot/report-$(date +%F).md
 ```
 
 В отчёте: критерии MVP за период, цифры (диалоги, ответы AI, черновики, передачи по причинам,
