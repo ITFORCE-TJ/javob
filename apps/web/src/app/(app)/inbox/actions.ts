@@ -104,3 +104,17 @@ export async function rejectDraft(conversationId: string): Promise<ActionResult<
     return null;
   });
 }
+
+/** WhatsApp after 24 hours: an approved template with its {{n}} parameters. */
+export async function sendTemplate(
+  conversationId: string,
+  templateId: string,
+  params: string[],
+): Promise<ActionResult<MessageItem>> {
+  return toResult(() =>
+    serverApi<MessageItem>(`/conversations/${id(conversationId)}/messages`, {
+      method: 'POST',
+      body: JSON.stringify({ template: { templateId, params } }),
+    }),
+  );
+}
