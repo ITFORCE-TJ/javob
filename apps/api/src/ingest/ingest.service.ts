@@ -6,6 +6,7 @@ import {
   WS_EVENTS,
 } from '@javob/shared';
 import { type Redis } from 'ioredis';
+import { AiProviders } from '../ai/ai-providers.module';
 import { CHANNEL_ADAPTERS, type ChannelAdapters } from '../channels/channel-adapter';
 import { TelegramApi } from '../channels/adapters/telegram/telegram-api';
 import { isUniqueViolation } from '../common/errors';
@@ -16,6 +17,7 @@ import { loadConversation } from '../conversations/conversations.service';
 import { toListItem, toMessageItem } from '../conversations/conversation.mapper';
 import { type Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { QueueService } from '../queues/queues.module';
 import { RealtimePublisher } from '../realtime/realtime.publisher';
 import { REDIS } from '../redis/redis.module';
 import {
@@ -29,10 +31,16 @@ import {
 } from './telegram-business-keys';
 
 /**
- * New conversations start with an operator until the AI layer lands (week 3); then this becomes
- * the tenant's default mode from ai_settings.
+ * Mode of a new conversation: the company's default from ai_settings (ai_draft unless changed),
+ * or `human` when the server has no AI provider configured.
  */
-export const INITIAL_CONVERSATION_MODE: ConversationMode = 'human';
+export function initialConversationMode(
+  aiAvailable: boolean,
+  settings: { defaultMode: ConversationMode } | null,
+): ConversationMode {
+  if (!aiAvailable) return 'human';
+  return settings?.defaultMode ?? 'ai_draft';
+}
 
 export type IngestOutcome = 'processed' | 'already-processed' | 'missing';
 
@@ -50,6 +58,8 @@ export class IngestService {
     private readonly events: WebhookEventsRepository,
     private readonly realtime: RealtimePublisher,
     private readonly telegramApi: TelegramApi,
+    private readonly ai: AiProviders,
+    private readonly queues: QueueService,
     @Inject(CHANNEL_ADAPTERS) private readonly adapters: ChannelAdapters,
     @Inject(REDIS) private readonly redis: Redis,
     @Inject(ENV) private readonly env: Pick<Env, 'TELEGRAM_SHARED_BOT_TOKEN'>,
@@ -136,6 +146,21 @@ export class IngestService {
       WS_EVENTS.conversationUpdated,
       toListItem(result.conversation),
     );
+    const c = result.conversation;
+    if (
+      isCustomer &&
+      this.ai.available &&
+      c.mode !== 'human' &&
+      !c.assigneeId &&
+      c.status !== 'closed'
+    ) {
+      // A failure here must not fail the ingest job (the message is stored); log and move on.
+      await this.queues
+        .enqueueAiReply(tenantId, c.id, result.replyDelaySec * 1000)
+        .catch((error: unknown) =>
+          this.logger.error(`Could not enqueue AI reply for ${c.id}: ${String(error)}`),
+        );
+    }
   }
 
   private async writeMessage(
@@ -175,6 +200,12 @@ export class IngestService {
       await tx.contactIdentity.update({ where: { id: identity.id }, data: { profileName } });
     }
 
+    const settings = isCustomer
+      ? await tx.aiSettings.findUnique({
+          where: { tenantId },
+          select: { defaultMode: true, replyDelaySec: true },
+        })
+      : null;
     let conversation = await tx.conversation.findFirst({
       where: {
         tenantId,
@@ -191,7 +222,7 @@ export class IngestService {
           contactId: identity.contactId,
           channelId: channel.id,
           externalChatId: ev.externalChatId,
-          mode: INITIAL_CONVERSATION_MODE,
+          mode: initialConversationMode(this.ai.available, settings),
           lastMessageAt: at,
         },
         select: { id: true },
@@ -224,7 +255,7 @@ export class IngestService {
         : { lastMessageAt: at },
     });
     const full = (await loadConversation(tx, tenantId, conversation.id))!;
-    return { message, conversation: full };
+    return { message, conversation: full, replyDelaySec: settings?.replyDelaySec ?? 3 };
   }
 
   /** Telegram Business, step 1: the owner opened t.me/<shared bot>?start=<token>. */

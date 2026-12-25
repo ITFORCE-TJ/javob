@@ -105,6 +105,8 @@ enum AiDecision {
   reply
   handoff
   draft
+  /// The model gave nothing usable (refusal, schema not met); retried, the second one hands off.
+  failed
 }
 
 enum HandoffReason {
@@ -388,6 +390,12 @@ model KbDocument {
   status      KbDocumentStatus @default(processing)
   error       String?
   chunksCount Int              @default(0) @map("chunks_count")
+  /// Extracted plain text of a file or text document (kept so the document can be re-indexed).
+  /// URL documents are fetched again on every indexing run.
+  content     String?
+  /// Original file name for file documents.
+  fileName    String?          @map("file_name")
+  indexedAt   DateTime?        @map("indexed_at") @db.Timestamptz(6)
   createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt   DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -403,9 +411,9 @@ model KbChunk {
   tenantId       String                       @map("tenant_id") @db.Uuid
   documentId     String                       @map("document_id") @db.Uuid
   content        String
-  /// pgvector column. Dimension 1536 is a placeholder until the embedding model is chosen (week 3).
+  /// pgvector column, 1024 dimensions (Voyage voyage-4 family; EMBEDDING_DIMENSION in @javob/shared).
   /// Query it with raw SQL (see .claude/skills/message-pipeline-ai/SKILL.md); HNSW index is in the migration.
-  embedding      Unsupported("vector(1536)")?
+  embedding      Unsupported("vector(1024)")?
   embeddingModel String?                      @map("embedding_model")
   tokens         Int                          @default(0)
   createdAt      DateTime                     @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -419,15 +427,23 @@ model KbChunk {
 }
 
 model AiSettings {
-  tenantId            String   @id @map("tenant_id") @db.Uuid
-  personaPrompt       String   @default("") @map("persona_prompt")
+  tenantId            String           @id @map("tenant_id") @db.Uuid
+  personaPrompt       String           @default("") @map("persona_prompt")
   model               String?
-  temperature         Float    @default(0.2)
-  confidenceThreshold Float    @default(0.7) @map("confidence_threshold")
-  handoffKeywords     String[] @default([]) @map("handoff_keywords")
-  workingHours        Json     @default("{}") @map("working_hours")
-  replyDelaySec       Int      @default(3) @map("reply_delay_sec")
-  updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  temperature         Float            @default(0.2)
+  confidenceThreshold Float            @default(0.7) @map("confidence_threshold")
+  handoffKeywords     String[]         @default([]) @map("handoff_keywords")
+  workingHours        Json             @default("{}") @map("working_hours")
+  replyDelaySec       Int              @default(3) @map("reply_delay_sec")
+  /// Mode of new conversations. ai_draft at the start: the AI suggests, an operator sends.
+  defaultMode         ConversationMode @default(ai_draft) @map("default_mode")
+  /// What the customer gets when the AI hands over (ru and tg).
+  handoffMessageRu    String           @default("Передаю ваш вопрос специалисту, он скоро ответит.") @map("handoff_message_ru")
+  handoffMessageTg    String           @default("Саволи шуморо ба мутахассис мефиристам, ӯ ба зудӣ ҷавоб медиҳад.") @map("handoff_message_tg")
+  /// Sent instead of the handoff message outside working hours.
+  offHoursMessageRu   String           @default("Сейчас нерабочее время. Специалист ответит вам в рабочие часы.") @map("off_hours_message_ru")
+  offHoursMessageTg   String           @default("Ҳоло вақти корӣ нест. Мутахассис дар соатҳои корӣ ба шумо ҷавоб медиҳад.") @map("off_hours_message_tg")
+  updatedAt           DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
@@ -435,19 +451,25 @@ model AiSettings {
 }
 
 model AiRun {
-  id             String     @id @default(uuid(7)) @db.Uuid
-  tenantId       String     @map("tenant_id") @db.Uuid
-  conversationId String     @map("conversation_id") @db.Uuid
-  messageId      String?    @map("message_id") @db.Uuid
+  id             String         @id @default(uuid(7)) @db.Uuid
+  tenantId       String         @map("tenant_id") @db.Uuid
+  conversationId String         @map("conversation_id") @db.Uuid
+  messageId      String?        @map("message_id") @db.Uuid
   model          String
-  tokensIn       Int        @default(0) @map("tokens_in")
-  tokensOut      Int        @default(0) @map("tokens_out")
-  costUsd        Decimal    @default(0) @map("cost_usd") @db.Decimal(12, 6)
+  tokensIn       Int            @default(0) @map("tokens_in")
+  tokensOut      Int            @default(0) @map("tokens_out")
+  costUsd        Decimal        @default(0) @map("cost_usd") @db.Decimal(12, 6)
   confidence     Float?
   decision       AiDecision
-  usedChunkIds   String[]   @default([]) @map("used_chunk_ids") @db.Uuid
-  latencyMs      Int?       @map("latency_ms")
-  createdAt      DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  usedChunkIds   String[]       @default([]) @map("used_chunk_ids") @db.Uuid
+  latencyMs      Int?           @map("latency_ms")
+  /// template | llm | rules (keyword, no knowledge, error) - what produced the decision.
+  source         String         @default("llm")
+  templateId     String?        @map("template_id") @db.Uuid
+  handoffReason  HandoffReason? @map("handoff_reason")
+  /// The model's own explanation, or the error, for debugging. Never shown to customers.
+  reason         String?
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
 
   tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
@@ -463,6 +485,8 @@ model Handoff {
   tenantId       String        @map("tenant_id") @db.Uuid
   conversationId String        @map("conversation_id") @db.Uuid
   reason         HandoffReason
+  /// Short explanation for the operator banner (e.g. the model's reason).
+  details        String?
   createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
   resolvedAt     DateTime?     @map("resolved_at") @db.Timestamptz(6)
   resolvedById   String?       @map("resolved_by") @db.Uuid

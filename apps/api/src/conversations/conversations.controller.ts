@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
@@ -23,6 +24,8 @@ import {
   listConversationsSchema,
   type ListMessagesQuery,
   listMessagesSchema,
+  type SendDraftInput,
+  sendDraftSchema,
   type SendMessageInput,
   sendMessageSchema,
   type UpdateConversationInput,
@@ -73,6 +76,22 @@ export class ConversationsController {
     @Body(new ZodValidationPipe(sendMessageSchema)) body: SendMessageInput,
   ): Promise<MessageItem> {
     return this.conversations.send(auth, id, body);
+  }
+
+  /** Send the AI draft, as written or with the operator's edit in `text`. */
+  @Post(':id/draft/send')
+  sendDraft(
+    @Auth() auth: AuthContext,
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(sendDraftSchema)) body: SendDraftInput,
+  ): Promise<MessageItem> {
+    return this.conversations.sendDraft(auth, id, body);
+  }
+
+  @Delete(':id/draft')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  rejectDraft(@Auth() auth: AuthContext, @Param('id') id: string): Promise<void> {
+    return this.conversations.rejectDraft(auth, id);
   }
 
   @Post(':id/read')

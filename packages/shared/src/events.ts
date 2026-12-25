@@ -61,6 +61,7 @@ export const WS_EVENTS = {
   messageStatus: 'message.status',
   conversationUpdated: 'conversation.updated',
   aiDraft: 'ai.draft',
+  aiDraftRemoved: 'ai.draft.removed',
   handoffCreated: 'handoff.created',
   channelStatus: 'channel.status',
   typing: 'typing',

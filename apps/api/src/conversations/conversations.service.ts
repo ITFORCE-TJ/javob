@@ -25,6 +25,7 @@ import {
 import {
   type ListConversationsQuery,
   type ListMessagesQuery,
+  type SendDraftInput,
   type SendMessageInput,
   type UpdateConversationInput,
 } from './conversations.schemas';
@@ -114,54 +115,102 @@ export class ConversationsService {
    * conversation over (mode human) and assigns it to the operator if nobody has it.
    */
   async send(auth: AuthContext, id: string, input: SendMessageInput): Promise<MessageItem> {
+    const { message, conversation, removedDrafts } = await this.prisma.withTenant(
+      auth.tenantId,
+      async (tx) => {
+        const current = await this.find(tx, auth.tenantId, id);
+        await this.assertCanSend(tx, auth.tenantId, current);
+        const now = new Date();
+        const removedDrafts = await this.deleteDrafts(tx, auth.tenantId, current.id);
+        const message = await tx.message.create({
+          data: {
+            tenantId: auth.tenantId,
+            conversationId: current.id,
+            channelId: current.channelId,
+            direction: 'out',
+            senderType: 'operator',
+            senderUserId: auth.userId,
+            text: input.text || null,
+            attachments: (input.attachments ?? []) as Prisma.InputJsonValue,
+            deliveryStatus: 'pending',
+            createdAt: now,
+          },
+        });
+        // In draft mode the operator works next to the AI; otherwise replying takes the chat over.
+        const takeOver = current.mode !== 'ai_draft';
+        await tx.conversation.update({
+          where: { id: current.id },
+          data: {
+            ...(takeOver ? { mode: 'human', assigneeId: current.assigneeId ?? auth.userId } : {}),
+            lastMessageAt: now,
+            unreadCount: 0,
+            status: 'open',
+          },
+        });
+        await this.resolveHandoffs(tx, auth.tenantId, current.id, auth.userId);
+        const conversation = (await loadConversation(tx, auth.tenantId, current.id))!;
+        return { message, conversation, removedDrafts };
+      },
+    );
+    await this.publishDraftsRemoved(auth.tenantId, id, removedDrafts);
+    return this.enqueueAndPublish(auth, message, conversation);
+  }
+
+  /**
+   * Sends the AI draft of a conversation (as written or edited). An unedited draft stays an AI
+   * message; an edited one becomes the operator's. The conversation keeps its mode.
+   */
+  async sendDraft(auth: AuthContext, id: string, input: SendDraftInput): Promise<MessageItem> {
     const { message, conversation } = await this.prisma.withTenant(auth.tenantId, async (tx) => {
       const current = await this.find(tx, auth.tenantId, id);
-      if (current.status === 'closed') {
-        throw apiError(HttpStatus.CONFLICT, 'CONFLICT', 'Conversation is closed');
-      }
-      const channel = await tx.channel.findFirst({
-        where: { id: current.channelId, tenantId: auth.tenantId },
-        select: { status: true, type: true, mode: true },
+      const draft = await tx.message.findFirst({
+        where: { tenantId: auth.tenantId, conversationId: current.id, isDraft: true },
+        orderBy: { createdAt: 'desc' },
       });
-      if (!channel || channel.status === 'disconnected') {
-        throw apiError(HttpStatus.CONFLICT, 'CHANNEL_DISCONNECTED', 'Channel is disconnected');
-      }
-      if (!replyWindow(channel, current.lastCustomerMsgAt).canReply) {
-        throw apiError(
-          HttpStatus.CONFLICT,
-          'WINDOW_CLOSED',
-          'The customer wrote more than 24 hours ago; this channel does not allow a reply now',
-        );
-      }
+      if (!draft) throw notFound('This conversation has no AI draft');
+      await this.assertCanSend(tx, auth.tenantId, current);
+      const edited = input.text !== undefined && input.text !== draft.text;
       const now = new Date();
-      const message = await tx.message.create({
+      const message = await tx.message.update({
+        where: { id: draft.id },
         data: {
-          tenantId: auth.tenantId,
-          conversationId: current.id,
-          channelId: current.channelId,
-          direction: 'out',
-          senderType: 'operator',
+          isDraft: false,
+          text: edited ? input.text : draft.text,
+          senderType: edited ? 'operator' : 'ai',
           senderUserId: auth.userId,
-          text: input.text || null,
-          attachments: (input.attachments ?? []) as Prisma.InputJsonValue,
           deliveryStatus: 'pending',
           createdAt: now,
         },
       });
+      await tx.message.deleteMany({
+        where: { tenantId: auth.tenantId, conversationId: current.id, isDraft: true },
+      });
       await tx.conversation.update({
         where: { id: current.id },
-        data: {
-          mode: 'human',
-          assigneeId: current.assigneeId ?? auth.userId,
-          lastMessageAt: now,
-          unreadCount: 0,
-          status: 'open',
-        },
+        data: { lastMessageAt: now, unreadCount: 0, status: 'open', aiFailuresInRow: 0 },
       });
       const conversation = (await loadConversation(tx, auth.tenantId, current.id))!;
       return { message, conversation };
     });
+    return this.enqueueAndPublish(auth, message, conversation);
+  }
 
+  /** Throws the AI draft away (the operator answers themselves or not at all). */
+  async rejectDraft(auth: AuthContext, id: string): Promise<void> {
+    const removed = await this.prisma.withTenant(auth.tenantId, async (tx) => {
+      const current = await this.find(tx, auth.tenantId, id);
+      const ids = await this.deleteDrafts(tx, auth.tenantId, current.id);
+      if (ids.length === 0) throw notFound('This conversation has no AI draft');
+      return ids;
+    });
+    await this.publishDraftsRemoved(auth.tenantId, id, removed);
+  }
+
+  private async enqueueAndPublish(
+    auth: AuthContext,
+    message: Prisma.MessageGetPayload<object>,
+    conversation: ConversationWithInclude,
+  ): Promise<MessageItem> {
     try {
       await this.queues.enqueueOutbound(auth.tenantId, message.id);
     } catch (error) {
@@ -195,6 +244,15 @@ export class ConversationsService {
         const current = await this.find(tx, auth.tenantId, id);
         const data: Prisma.ConversationUpdateInput = {};
         if (input.mode) data.mode = input.mode;
+        if (input.mode && input.mode !== 'human' && current.mode === 'human') {
+          // Back to the AI: it answers only unassigned chats, and earlier failures are forgotten.
+          data.assignee = { disconnect: true };
+          data.aiFailuresInRow = 0;
+          await this.resolveHandoffs(tx, auth.tenantId, current.id, auth.userId);
+        }
+        if (input.mode === 'human' || input.status === 'closed') {
+          await this.deleteDrafts(tx, auth.tenantId, current.id);
+        }
         if (input.status === 'closed' && current.status !== 'closed') {
           data.status = 'closed';
           data.closedAt = new Date();
@@ -203,7 +261,10 @@ export class ConversationsService {
           data.status = 'open';
           data.closedAt = null;
         }
-        if (input.assignee === 'me') data.assignee = { connect: { id: auth.userId } };
+        if (input.assignee === 'me') {
+          data.assignee = { connect: { id: auth.userId } };
+          if (!input.mode) data.mode = 'human';
+        }
         if (input.assignee === null) data.assignee = { disconnect: true };
         await tx.conversation.update({ where: { id: current.id }, data });
         return (await loadConversation(tx, auth.tenantId, current.id))!;
@@ -236,6 +297,70 @@ export class ConversationsService {
     const item = toListItem(conversation);
     await this.realtime.publish(auth.tenantId, WS_EVENTS.conversationUpdated, item);
     return item;
+  }
+
+  private async assertCanSend(
+    tx: TenantTx,
+    tenantId: string,
+    current: ConversationWithInclude,
+  ): Promise<void> {
+    if (current.status === 'closed') {
+      throw apiError(HttpStatus.CONFLICT, 'CONFLICT', 'Conversation is closed');
+    }
+    const channel = await tx.channel.findFirst({
+      where: { id: current.channelId, tenantId },
+      select: { status: true, type: true, mode: true },
+    });
+    if (!channel || channel.status === 'disconnected') {
+      throw apiError(HttpStatus.CONFLICT, 'CHANNEL_DISCONNECTED', 'Channel is disconnected');
+    }
+    if (!replyWindow(channel, current.lastCustomerMsgAt).canReply) {
+      throw apiError(
+        HttpStatus.CONFLICT,
+        'WINDOW_CLOSED',
+        'The customer wrote more than 24 hours ago; this channel does not allow a reply now',
+      );
+    }
+  }
+
+  /** Deletes unsent AI drafts; returns their ids for the realtime event. */
+  private async deleteDrafts(
+    tx: TenantTx,
+    tenantId: string,
+    conversationId: string,
+  ): Promise<string[]> {
+    const drafts = await tx.message.findMany({
+      where: { tenantId, conversationId, isDraft: true },
+      select: { id: true },
+    });
+    if (drafts.length === 0) return [];
+    await tx.message.deleteMany({ where: { tenantId, conversationId, isDraft: true } });
+    return drafts.map((d) => d.id);
+  }
+
+  private async resolveHandoffs(
+    tx: TenantTx,
+    tenantId: string,
+    conversationId: string,
+    userId: string,
+  ): Promise<void> {
+    await tx.handoff.updateMany({
+      where: { tenantId, conversationId, resolvedAt: null },
+      data: { resolvedAt: new Date(), resolvedById: userId },
+    });
+  }
+
+  private async publishDraftsRemoved(
+    tenantId: string,
+    conversationId: string,
+    messageIds: string[],
+  ): Promise<void> {
+    for (const messageId of messageIds) {
+      await this.realtime.publish(tenantId, WS_EVENTS.aiDraftRemoved, {
+        conversationId,
+        messageId,
+      });
+    }
   }
 
   private async find(tx: TenantTx, tenantId: string, id: string): Promise<ConversationWithInclude> {

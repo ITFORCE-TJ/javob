@@ -248,6 +248,39 @@ describe('Tenant isolation (e2e)', () => {
       expect(bMessages).toBe(1);
     });
 
+    it("tenant B's templates, documents and AI log are invisible to tenant A", async () => {
+      const http = request(app.getHttpServer());
+      const { template, document } = await prisma.withTenant(b.tenant.id, async (tx) => ({
+        template: await tx.template.create({
+          data: { tenantId: b.tenant.id, title: 'B', triggerKeywords: ['b'], bodyRu: 'B' },
+        }),
+        document: await tx.kbDocument.create({
+          data: {
+            tenantId: b.tenant.id,
+            title: 'B doc',
+            sourceType: 'text',
+            content: 'B',
+            status: 'ready',
+          },
+        }),
+      }));
+      expect((await http.get('/api/v1/templates').set(bearer(a)).expect(200)).body).toEqual([]);
+      await http
+        .patch(`/api/v1/templates/${template.id}`)
+        .set(bearer(a))
+        .send({ title: 'X' })
+        .expect(404);
+      await http.delete(`/api/v1/templates/${template.id}`).set(bearer(a)).expect(404);
+      expect(
+        (await http.get('/api/v1/knowledge/documents').set(bearer(a)).expect(200)).body,
+      ).toEqual([]);
+      await http.delete(`/api/v1/knowledge/documents/${document.id}`).set(bearer(a)).expect(404);
+      expect((await http.get('/api/v1/ai/runs').set(bearer(a)).expect(200)).body).toEqual([]);
+      const conv = `/api/v1/conversations/${seedB.conversationId}`;
+      await http.post(`${conv}/draft/send`).set(bearer(a)).send({}).expect(404);
+      await http.delete(`${conv}/draft`).set(bearer(a)).expect(404);
+    });
+
     it('a body cannot pick the tenant: users are always created in the caller company', async () => {
       const res = await request(app.getHttpServer())
         .post('/api/v1/users')

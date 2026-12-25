@@ -42,3 +42,12 @@ export type HandoffReason = (typeof HANDOFF_REASONS)[number];
 
 export const LANGUAGES = ['ru', 'tg'] as const;
 export type Language = (typeof LANGUAGES)[number];
+
+export const KB_SOURCE_TYPES = ['file', 'url', 'text'] as const;
+export type KbSourceType = (typeof KB_SOURCE_TYPES)[number];
+
+export const KB_DOCUMENT_STATUSES = ['processing', 'ready', 'error'] as const;
+export type KbDocumentStatus = (typeof KB_DOCUMENT_STATUSES)[number];
+
+export const AI_DECISIONS = ['reply', 'handoff', 'draft', 'failed'] as const;
+export type AiDecision = (typeof AI_DECISIONS)[number];
