@@ -5,7 +5,12 @@ import { type DeliveryStatus } from './enums.js';
  * The ingest worker only ever sees this shape, never a raw Telegram or Meta payload.
  */
 export interface NormalizedEvent {
-  kind: 'message' | 'status' | 'echo' | 'connection';
+  /**
+   * message = customer wrote; echo = the business itself wrote from its own app (shown, never sent
+   * to the AI); status = delivery receipt; connection = a channel was connected or changed (Telegram
+   * Business); link = a company owner opened the shared bot with a link token (Telegram Business).
+   */
+  kind: 'message' | 'status' | 'echo' | 'connection' | 'link';
   /** phone_number_id, page_id, ig_id, bot id or business_connection id */
   channelExternalId: string;
   /** wa_id, PSID, IGSID, Telegram user id */
@@ -16,8 +21,14 @@ export interface NormalizedEvent {
   attachments?: NormalizedAttachment[];
   status?: Exclude<DeliveryStatus, 'pending'>;
   profileName?: string;
+  /** Username or handle on the channel, e.g. "@aziz" (Telegram). */
+  handle?: string;
   /** Unix time in milliseconds */
   timestamp: number;
+  /** kind = 'connection': state of the connection (Telegram Business). */
+  connection?: { enabled: boolean; canReply: boolean; ownerName?: string };
+  /** kind = 'link': the token from `/start <token>`. */
+  linkToken?: string;
 }
 
 export interface NormalizedAttachment {
@@ -32,9 +43,16 @@ export interface NormalizedAttachment {
 export interface OutboundMessage {
   externalChatId: string;
   text?: string;
-  attachments?: { type: NormalizedAttachment['type']; url: string; fileName?: string }[];
+  attachments?: OutboundAttachment[];
   /** WhatsApp template, required outside the 24-hour window */
   template?: { name: string; language: string; params: string[] };
+}
+
+/** A file sent by URL (the channel downloads it). The text, if any, becomes its caption. */
+export interface OutboundAttachment {
+  type: 'image' | 'document';
+  url: string;
+  fileName?: string;
 }
 
 /** WebSocket events sent from the server to the web app. */

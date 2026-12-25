@@ -1,0 +1,50 @@
+import { CONVERSATION_FILTERS, CONVERSATION_MODES } from '@javob/shared';
+import { z } from 'zod';
+
+export const listConversationsSchema = z.object({
+  filter: z.enum(CONVERSATION_FILTERS).default('all'),
+  status: z.enum(['open', 'closed']).default('open'),
+  cursor: z.uuid().optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(30),
+});
+export type ListConversationsQuery = z.infer<typeof listConversationsSchema>;
+
+export const listMessagesSchema = z.object({
+  before: z.uuid().optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+});
+export type ListMessagesQuery = z.infer<typeof listMessagesSchema>;
+
+const httpsUrl = z
+  .url()
+  .max(2048)
+  .refine((value) => value.startsWith('https://'), 'must be an https URL');
+
+export const sendMessageSchema = z
+  .object({
+    text: z.string().trim().max(4096).optional(),
+    attachments: z
+      .array(
+        z.object({
+          type: z.enum(['image', 'document']),
+          url: httpsUrl,
+          fileName: z.string().max(255).optional(),
+        }),
+      )
+      .max(10)
+      .optional(),
+  })
+  .refine((v) => Boolean(v.text) || Boolean(v.attachments?.length), {
+    message: 'text or attachments is required',
+  });
+export type SendMessageInput = z.infer<typeof sendMessageSchema>;
+
+export const updateConversationSchema = z
+  .object({
+    mode: z.enum(CONVERSATION_MODES).optional(),
+    status: z.enum(['open', 'closed']).optional(),
+    /** Operators assign conversations to themselves or release them; assigning others is week 5. */
+    assignee: z.enum(['me']).nullable().optional(),
+  })
+  .refine((v) => Object.keys(v).length > 0, { message: 'Nothing to update' });
+export type UpdateConversationInput = z.infer<typeof updateConversationSchema>;

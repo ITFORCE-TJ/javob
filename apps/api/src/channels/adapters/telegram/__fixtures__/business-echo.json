@@ -1,0 +1,11 @@
+{
+  "update_id": 900000012,
+  "business_message": {
+    "business_connection_id": "bc-test-connection-1",
+    "message_id": 1002,
+    "from": { "id": 7770001, "is_bot": false, "first_name": "Бахор", "username": "bahor_mebel" },
+    "chat": { "id": 5550003, "first_name": "Нилуфар", "type": "private" },
+    "date": 1766664360,
+    "text": "Да, в наличии"
+  }
+}

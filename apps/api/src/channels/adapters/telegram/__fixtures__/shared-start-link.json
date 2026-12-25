@@ -1,0 +1,11 @@
+{
+  "update_id": 900000020,
+  "message": {
+    "message_id": 1,
+    "from": { "id": 7770001, "is_bot": false, "first_name": "Бахор" },
+    "chat": { "id": 7770001, "first_name": "Бахор", "type": "private" },
+    "date": 1766664100,
+    "text": "/start AbCdEfGhIjKlMnOpQrStUvWxYz012345",
+    "entities": [{ "offset": 0, "length": 6, "type": "bot_command" }]
+  }
+}

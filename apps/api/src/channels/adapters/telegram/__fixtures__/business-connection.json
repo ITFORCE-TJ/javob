@@ -1,0 +1,11 @@
+{
+  "update_id": 900000010,
+  "business_connection": {
+    "id": "bc-test-connection-1",
+    "user": { "id": 7770001, "is_bot": false, "first_name": "Бахор", "username": "bahor_mebel" },
+    "user_chat_id": 7770001,
+    "date": 1766664200,
+    "rights": { "can_reply": true, "can_read_messages": true },
+    "is_enabled": true
+  }
+}

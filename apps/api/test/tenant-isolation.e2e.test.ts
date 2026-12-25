@@ -217,6 +217,37 @@ describe('Tenant isolation (e2e)', () => {
         .expect(404);
     });
 
+    it("tenant A's inbox and channels have nothing of tenant B", async () => {
+      const http = request(app.getHttpServer());
+      const list = await http.get('/api/v1/conversations').set(bearer(a)).expect(200);
+      const ids = (list.body as { items: { id: string }[] }).items.map((c) => c.id);
+      expect(ids).toContain(seedA.conversationId);
+      expect(ids).not.toContain(seedB.conversationId);
+      const channels = await http.get('/api/v1/channels').set(bearer(a)).expect(200);
+      expect((channels.body as { id: string }[]).map((c) => c.id)).toEqual([seedA.channelId]);
+      expect(JSON.stringify(channels.body)).not.toMatch(/credentials|botToken|secret/i);
+    });
+
+    it("tenant B's conversation, messages and channel are 'not found' for tenant A", async () => {
+      const http = request(app.getHttpServer());
+      const conv = `/api/v1/conversations/${seedB.conversationId}`;
+      await http.get(conv).set(bearer(a)).expect(404);
+      await http.get(`${conv}/messages`).set(bearer(a)).expect(404);
+      await http.post(`${conv}/messages`).set(bearer(a)).send({ text: 'x' }).expect(404);
+      await http.patch(conv).set(bearer(a)).send({ mode: 'human' }).expect(404);
+      await http.post(`${conv}/read`).set(bearer(a)).expect(404);
+      await http
+        .get(`/api/v1/conversations?cursor=${seedB.conversationId}`)
+        .set(bearer(a))
+        .expect(200)
+        .expect((res) => expect(res.body.items).toEqual([]));
+      await http.delete(`/api/v1/channels/${seedB.channelId}`).set(bearer(a)).expect(404);
+      const bMessages = await prisma.withTenant(b.tenant.id, (tx) =>
+        tx.message.count({ where: { conversationId: seedB.conversationId } }),
+      );
+      expect(bMessages).toBe(1);
+    });
+
     it('a body cannot pick the tenant: users are always created in the caller company', async () => {
       const res = await request(app.getHttpServer())
         .post('/api/v1/users')
