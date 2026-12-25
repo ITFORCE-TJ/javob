@@ -3,13 +3,13 @@ import { redirect } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { Sidebar } from '@/components/sidebar';
 import { ApiError } from '@/lib/api';
-import { serverApi } from '@/lib/session';
+import { getMe } from '@/lib/me';
 
 /** Signed-in shell: dark sidebar plus content area. proxy.ts already refreshed the session. */
 export default async function AppLayout({ children }: { children: ReactNode }) {
   let me: MeResponse;
   try {
-    me = await serverApi<MeResponse>('/auth/me');
+    me = await getMe();
   } catch (error) {
     if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
       redirect('/login');

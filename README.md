@@ -66,6 +66,34 @@ Security), миграции идут от владельца `javob` (`MIGRATION
 - Веб хранит токены в httpOnly-cookie (JavaScript страницы их не видит), `src/proxy.ts`
   продлевает сессию до отрисовки страницы.
 
+## Telegram и Inbox (неделя 2)
+
+Как идёт сообщение: Telegram → `POST /webhooks/telegram/:channelId` (проверка
+`X-Telegram-Bot-Api-Secret-Token`, запись в `webhook_events`, задача `ingest`, ответ 200) →
+воркер создаёт клиента, диалог и сообщение → событие `message.created` по WebSocket (`/ws`) →
+Inbox. Ответ оператора: `POST /api/v1/conversations/:id/messages` → очередь `outbound` → Telegram
+(1 сообщение в секунду на чат, 25 в секунду на бота, при 429 повтор через `retry_after`).
+Повторная доставка того же сообщения не создаёт дубль.
+
+Два способа подключения (экран «Каналы → Telegram»):
+
+- **Свой бот.** Токен от @BotFather → `getMe` → `setWebhook` на
+  `<PUBLIC_API_URL>/webhooks/telegram/<id канала>` со случайным `secret_token`. Токен хранится
+  зашифрованным. Telegram принимает вебхуки только по HTTPS, поэтому `PUBLIC_API_URL` должен
+  быть публичным HTTPS-адресом API (локально: туннель, например
+  `cloudflared tunnel --url http://localhost:4000`).
+- **Telegram Business** (личный аккаунт компании через общий бот Javob). Нужны
+  `TELEGRAM_SHARED_BOT_TOKEN`, `TELEGRAM_SHARED_BOT_USERNAME`, `TELEGRAM_SHARED_WEBHOOK_SECRET`
+  и один раз `pnpm --filter @javob/api telegram:shared-webhook`. Владелец получает ссылку
+  `t.me/<бот>?start=<токен>`, затем добавляет бота в Настройки → Telegram для бизнеса → Чат-боты.
+  Ответить можно в течение 24 часов после последнего сообщения клиента.
+
+Пока AI нет (неделя 3), новые диалоги приходят в режиме «Оператор».
+
+Проверка на своём боте: создайте тестового бота в @BotFather, запустите туннель на порт 4000,
+впишите его адрес в `PUBLIC_API_URL` в `apps/api/.env`, запустите `pnpm dev` и воркер,
+подключите бота на экране «Каналы → Telegram» и напишите ему из Telegram.
+
 ## Docker и staging
 
 `apps/api/Dockerfile` (API, воркер и разовый запуск миграций), `apps/web/Dockerfile` (Next.js
@@ -92,9 +120,9 @@ standalone). Конфигурация staging на одном сервере с 
 | Неделя | Что                                                                                                                                           | Статус |
 | ------ | --------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
 | 0      | Каркас: монорепо, Docker Compose, схема БД и миграция, health, CI, скилы                                                                      | готово |
-| 1      | Регистрация компании, вход (JWT access+refresh, scrypt), роли, RLS, шифрование секретов, вход в кабинете, тест изоляции, Dockerfile и staging | в PR   |
-| 2      | Конвейер сообщений (вебхуки → очереди), адаптер Telegram (бот и Business), WebSocket, Inbox                                                   | дальше |
-| 3      | AI: база знаний, RAG на pgvector, шаблоны, режимы ai/ai_draft/human, передача оператору                                                       |        |
+| 1      | Регистрация компании, вход (JWT access+refresh, scrypt), роли, RLS, шифрование секретов, вход в кабинете, тест изоляции, Dockerfile и staging | готово |
+| 2      | Конвейер сообщений (вебхуки → очереди), адаптер Telegram (бот и Business), WebSocket, Inbox                                                   | в PR   |
+| 3      | AI: база знаний, RAG на pgvector, шаблоны, режимы ai/ai_draft/human, передача оператору                                                       | дальше |
 | 4      | WhatsApp (Embedded Signup), Instagram, Messenger, окно 24 часа                                                                                |        |
 | 5      | Назначение диалогов, карточка клиента, аналитика, бэкапы, мониторинг, нагрузочный тест                                                        |        |
 | 6      | Пилот с 3 компаниями                                                                                                                          |        |

@@ -11,7 +11,7 @@ import { WorkerModule } from './worker/worker.module';
  * it lets running jobs finish before exiting.
  */
 async function bootstrap(): Promise<void> {
-  const app = await NestFactory.createApplicationContext(WorkerModule, { bufferLogs: true });
+  const app = await NestFactory.createApplicationContext(WorkerModule);
   const workers = await startWorkers(app);
   Logger.log('Javob worker started: ingest, outbound, maintenance', 'Worker');
 

@@ -37,10 +37,11 @@ packages/shared/ enums, NormalizedEvent, queue names, error codes, health types
 ```
 
 Done in week 1: `auth`, `users`, `crypto` (AES-256-GCM secrets), `audit` helper.
-Planned modules (add them in this order, each with its own folder and module file):
-`channels` + `channels/adapters/*`,
-`webhooks`, `ingest`, `conversations`, `messages`, `realtime` (Socket.IO gateway),
-`templates`, `knowledge`, `ai`, `outbound`, `analytics`, `audit`.
+Done in week 2: `channels` (+ `channels/adapters/telegram`, `ChannelsCoreModule` shared by API and
+worker), `webhooks` (+ `WebhookEventsModule`), `ingest`, `outbound`, `conversations` (also serves
+messages), `queues` (BullMQ producers), `realtime` (publisher via Redis pub/sub + Socket.IO
+gateway at `/ws`, single-use tickets), `worker/` (WorkerModule, processors, maintenance).
+Planned: `templates`, `knowledge`, `ai`, `analytics`.
 
 ## Multi-tenancy (non-negotiable)
 
@@ -50,8 +51,8 @@ Planned modules (add them in this order, each with its own folder and module fil
 - Postgres Row Level Security is on (week 1): request code runs inside
   `prisma.withTenant(tenantId, tx => ...)`, which does
   `SELECT set_config('app.tenant_id', $1, true)` in a transaction. Outside it the app role sees
-  no tenant rows. Webhook receivers that do not know the tenant yet will use a separate DB role
-  (week 2) that may only read `channels` and write `webhook_events`.
+  no tenant rows. Webhook receivers and the ingest worker, which do not know the tenant yet, use
+  `WebhookEventsRepository` (narrow SECURITY DEFINER functions) and then `withTenant`.
 
 ## Auth (week 1)
 
