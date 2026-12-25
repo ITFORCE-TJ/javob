@@ -9,24 +9,31 @@ Each channel is one class implementing `ChannelAdapter`. The rest of the system 
 AI, outbound, inbox) never sees channel-specific payloads, only `NormalizedEvent` and
 `OutboundMessage` from `@javob/shared`.
 
-## Interface (create in `apps/api/src/channels/channel-adapter.ts`)
+## Interface (`apps/api/src/channels/channel-adapter.ts`, in place since week 2)
 
 ```ts
 export interface ChannelAdapter {
   readonly type: ChannelType;
-  /** Check signature/secret on the raw request. Must use timingSafeEqual. */
-  verifyWebhook(req: RawRequest, channel: Channel | null): boolean;
-  /** Raw payload -> zero or more normalized events (Meta batches up to 1000). */
-  normalize(payload: unknown): NormalizedEvent[];
-  send(channel: Channel, out: OutboundMessage): Promise<{ externalMessageId: string }>;
-  /** 24-hour customer-service window (Telegram Business, WhatsApp, IG, Messenger). */
-  canSendFreeform(conv: Conversation, now: Date): boolean;
-  downloadMedia?(channel: Channel, ref: string): Promise<{ stream: Readable; mime: string }>;
+  /** Check the secret/signature (SHA-256 hash of the stored secret). timingSafeEqual only. */
+  verifyWebhook(req: WebhookRequest, expectedSecretHash: string | null): boolean;
+  /** Raw payload -> zero or more normalized events (Meta batches up to 1000). Never throws. */
+  normalize(payload: unknown, context?: NormalizeContext): NormalizedEvent[];
+  /** channel.credentials is already decrypted (ChannelCredentials.open). */
+  send(channel: ChannelContext, out: OutboundMessage): Promise<{ externalMessageId: string }>;
 }
 ```
 
-Register adapters in a map keyed by `ChannelType`; the webhook controller and workers look
-them up there. A BSP (e.g. 360dialog for WhatsApp) is a second class with the same interface.
+- Errors from `send`: `RetryLaterError(ms)` (429, the outbound job waits and retries the same
+  job), `ChannelSendError(code)` (permanent: `TOKEN_INVALID`, `BLOCKED`, `CHAT_NOT_FOUND`,
+  `REJECTED`; stored in `messages.error_code`), anything else = retry with backoff.
+- 24-hour window: `replyWindow(channel, lastCustomerMsgAt)` in `channels/reply-window.ts`, used
+  by the API (409 `WINDOW_CLOSED`) and the outbound worker. Add new channel rules there.
+- Adapters are registered in `ChannelsCoreModule` (`CHANNEL_ADAPTERS` map keyed by
+  `ChannelType`). A BSP (e.g. 360dialog for WhatsApp) is a second class with the same interface.
+- `externalMessageId` must be unique per channel. Telegram's `message_id` is unique only inside a
+  chat, so Telegram uses `<chat id>:<message id>`.
+- Before the tenant is known (webhook receiver, ingest) read channels and `webhook_events` only
+  through `WebhookEventsRepository` (SECURITY DEFINER functions of migration `*_webhooks`).
 
 ## Rules for every adapter
 
@@ -71,6 +78,17 @@ them up there. A BSP (e.g. 360dialog for WhatsApp) is a second class with the sa
 - **Messenger**: Facebook Login for Business, page token, subscribe page to fields
   `messages, messaging_postbacks, message_deliveries, message_reads, message_echoes`.
 - OAuth `state` is signed and single-use.
+
+## Telegram as built (week 2)
+
+- Own bot: `POST /api/v1/channels/telegram {token}`; credentials `{ botToken }`;
+  `webhook_secret_hash` = SHA-256 of the `secret_token`; webhook `/webhooks/telegram/:channelId`.
+- Business: `POST /api/v1/channels/telegram/business-link` -> Redis link token (15 min) ->
+  `/start <token>` in the shared bot remembers the owner's Telegram id for 1 day ->
+  `business_connection` from that user creates the channel. Keys in
+  `ingest/telegram-business-keys.ts`. Owner's own replies from the app arrive as `echo`.
+- Tests: `test/telegram-inbox.e2e.test.ts` runs against a fake Bot API (`test/telegram-mock.ts`);
+  set `TELEGRAM_API_URL` to point the app at it.
 
 ## Tests required for a new adapter
 

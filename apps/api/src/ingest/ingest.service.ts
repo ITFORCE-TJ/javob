@@ -1,0 +1,327 @@
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import {
+  type ChannelType,
+  type ConversationMode,
+  type NormalizedEvent,
+  WS_EVENTS,
+} from '@javob/shared';
+import { type Redis } from 'ioredis';
+import { CHANNEL_ADAPTERS, type ChannelAdapters } from '../channels/channel-adapter';
+import { TelegramApi } from '../channels/adapters/telegram/telegram-api';
+import { isUniqueViolation } from '../common/errors';
+import { uuidv7 } from '../common/uuid7';
+import { ENV } from '../config/config.module';
+import { type Env } from '../config/env';
+import { loadConversation } from '../conversations/conversations.service';
+import { toListItem, toMessageItem } from '../conversations/conversation.mapper';
+import { type Prisma } from '../generated/prisma/client';
+import { PrismaService } from '../prisma/prisma.service';
+import { RealtimePublisher } from '../realtime/realtime.publisher';
+import { REDIS } from '../redis/redis.module';
+import {
+  type WebhookChannel,
+  WebhookEventsRepository,
+} from '../webhooks/webhook-events.repository';
+import {
+  telegramOwnerKey,
+  telegramLinkKey,
+  TELEGRAM_OWNER_TTL_SEC,
+} from './telegram-business-keys';
+
+/**
+ * New conversations start with an operator until the AI layer lands (week 3); then this becomes
+ * the tenant's default mode from ai_settings.
+ */
+export const INITIAL_CONVERSATION_MODE: ConversationMode = 'human';
+
+export type IngestOutcome = 'processed' | 'already-processed' | 'missing';
+
+/**
+ * Ingest worker step: raw webhook event -> normalized events -> contact, conversation, message.
+ * Idempotent: the unique index messages(channel_id, external_message_id) makes a repeated
+ * delivery a no-op, and the whole message write is one transaction.
+ */
+@Injectable()
+export class IngestService {
+  private readonly logger = new Logger(IngestService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly events: WebhookEventsRepository,
+    private readonly realtime: RealtimePublisher,
+    private readonly telegramApi: TelegramApi,
+    @Inject(CHANNEL_ADAPTERS) private readonly adapters: ChannelAdapters,
+    @Inject(REDIS) private readonly redis: Redis,
+    @Inject(ENV) private readonly env: Pick<Env, 'TELEGRAM_SHARED_BOT_TOKEN'>,
+  ) {}
+
+  async process(eventId: string): Promise<IngestOutcome> {
+    const event = await this.events.claim(eventId);
+    if (!event) return 'missing';
+    if (event.processedAt) return 'already-processed';
+
+    const type: ChannelType = event.source;
+    const adapter = this.adapters.get(type);
+    let resolvedChannelId = event.channelId;
+    try {
+      if (!adapter) throw new Error(`No adapter for ${type}`);
+      const sharedBot = type === 'telegram' && event.channelId === null;
+      for (const normalized of adapter.normalize(event.payload, { sharedBot })) {
+        const channelId = await this.handle(type, event.channelId, normalized);
+        resolvedChannelId ??= channelId;
+      }
+      await this.events.finish(event.id, resolvedChannelId, null);
+      return 'processed';
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      await this.events.finish(event.id, resolvedChannelId, message).catch(() => undefined);
+      throw error;
+    }
+  }
+
+  /** Returns the channel the event belongs to, if one was found. */
+  private async handle(
+    type: ChannelType,
+    channelIdFromUrl: string | null,
+    ev: NormalizedEvent,
+  ): Promise<string | null> {
+    switch (ev.kind) {
+      case 'link':
+        await this.handleLink(ev);
+        return null;
+      case 'connection':
+        return this.handleConnection(type, ev);
+      case 'message':
+      case 'echo': {
+        const channel = channelIdFromUrl
+          ? await this.events.channelById(channelIdFromUrl)
+          : await this.events.channelByExternalId(type, ev.channelExternalId);
+        if (!channel || channel.status === 'disconnected') return channel?.id ?? null;
+        await this.storeMessage(channel, ev);
+        return channel.id;
+      }
+      default:
+        return null; // delivery statuses arrive with the Meta channels (week 4)
+    }
+  }
+
+  private async storeMessage(channel: WebhookChannel, ev: NormalizedEvent): Promise<void> {
+    if (!ev.externalMessageId) return;
+    const tenantId = channel.tenantId;
+    const at = new Date(ev.timestamp);
+    const isCustomer = ev.kind === 'message';
+
+    let result: Awaited<ReturnType<typeof this.writeMessage>>;
+    try {
+      result = await this.prisma.withTenant(tenantId, (tx) =>
+        this.writeMessage(tx, channel, ev, at, isCustomer),
+      );
+    } catch (error) {
+      // A parallel delivery of the same message (or the same new chat) won the race; the retry of
+      // this job will find the rows. Duplicate message itself = success.
+      if (isUniqueViolation(error)) {
+        const exists = await this.prisma.withTenant(tenantId, (tx) =>
+          tx.message.count({
+            where: { tenantId, channelId: channel.id, externalMessageId: ev.externalMessageId },
+          }),
+        );
+        if (exists) return;
+      }
+      throw error;
+    }
+    if (!result) return;
+    await this.realtime.publish(tenantId, WS_EVENTS.messageCreated, toMessageItem(result.message));
+    await this.realtime.publish(
+      tenantId,
+      WS_EVENTS.conversationUpdated,
+      toListItem(result.conversation),
+    );
+  }
+
+  private async writeMessage(
+    tx: Prisma.TransactionClient,
+    channel: WebhookChannel,
+    ev: NormalizedEvent,
+    at: Date,
+    isCustomer: boolean,
+  ) {
+    const tenantId = channel.tenantId;
+    const duplicate = await tx.message.findFirst({
+      where: { tenantId, channelId: channel.id, externalMessageId: ev.externalMessageId },
+      select: { id: true },
+    });
+    if (duplicate) return null;
+
+    const profileName = ev.handle ?? ev.profileName ?? null;
+    let identity = await tx.contactIdentity.findFirst({
+      where: { tenantId, channelId: channel.id, externalUserId: ev.externalUserId },
+      select: { id: true, contactId: true, profileName: true },
+    });
+    if (!identity) {
+      const contact = await tx.contact.create({
+        data: { tenantId, name: ev.profileName ?? ev.handle ?? null },
+      });
+      identity = await tx.contactIdentity.create({
+        data: {
+          tenantId,
+          contactId: contact.id,
+          channelId: channel.id,
+          externalUserId: ev.externalUserId,
+          profileName,
+        },
+        select: { id: true, contactId: true, profileName: true },
+      });
+    } else if (isCustomer && profileName && identity.profileName !== profileName) {
+      await tx.contactIdentity.update({ where: { id: identity.id }, data: { profileName } });
+    }
+
+    let conversation = await tx.conversation.findFirst({
+      where: {
+        tenantId,
+        channelId: channel.id,
+        externalChatId: ev.externalChatId,
+        status: { not: 'closed' },
+      },
+      select: { id: true },
+    });
+    if (!conversation) {
+      conversation = await tx.conversation.create({
+        data: {
+          tenantId,
+          contactId: identity.contactId,
+          channelId: channel.id,
+          externalChatId: ev.externalChatId,
+          mode: INITIAL_CONVERSATION_MODE,
+          lastMessageAt: at,
+        },
+        select: { id: true },
+      });
+    }
+
+    const message = await tx.message.create({
+      data: {
+        tenantId,
+        conversationId: conversation.id,
+        channelId: channel.id,
+        direction: isCustomer ? 'in' : 'out',
+        senderType: isCustomer ? 'contact' : 'operator',
+        text: ev.text ?? null,
+        attachments: (ev.attachments ?? []) as unknown as Prisma.InputJsonValue,
+        externalMessageId: ev.externalMessageId,
+        deliveryStatus: isCustomer ? 'delivered' : 'sent',
+        createdAt: at,
+      },
+    });
+    await tx.conversation.update({
+      where: { id: conversation.id },
+      data: isCustomer
+        ? {
+            lastCustomerMsgAt: at,
+            lastMessageAt: at,
+            unreadCount: { increment: 1 },
+            status: 'open',
+          }
+        : { lastMessageAt: at },
+    });
+    const full = (await loadConversation(tx, tenantId, conversation.id))!;
+    return { message, conversation: full };
+  }
+
+  /** Telegram Business, step 1: the owner opened t.me/<shared bot>?start=<token>. */
+  private async handleLink(ev: NormalizedEvent): Promise<void> {
+    if (!ev.linkToken) return;
+    const raw = await this.redis.getdel(telegramLinkKey(ev.linkToken));
+    const link = raw ? (JSON.parse(raw) as { tenantId: string; companyName: string }) : null;
+    if (link) {
+      await this.redis.set(
+        telegramOwnerKey(ev.externalUserId),
+        link.tenantId,
+        'EX',
+        TELEGRAM_OWNER_TTL_SEC,
+      );
+    }
+    await this.replyFromSharedBot(
+      ev.externalChatId,
+      link
+        ? `Аккаунт связан с компанией «${link.companyName}» в Javob. Теперь откройте Настройки → ` +
+            'Telegram для бизнеса → Чат-боты, добавьте этого бота и разрешите ему отвечать. ' +
+            'Сделайте это в течение суток.'
+        : 'Ссылка устарела или уже использована. Получите новую в Javob: Каналы → Telegram.',
+    );
+  }
+
+  /** Telegram Business, step 2: the bot was added, changed or removed in the owner's settings. */
+  private async handleConnection(type: ChannelType, ev: NormalizedEvent): Promise<string | null> {
+    const state = ev.connection;
+    if (!state) return null;
+    const active = state.enabled && state.canReply;
+    const existing = await this.events.channelByExternalId(type, ev.channelExternalId);
+
+    if (existing) {
+      const status = active ? 'active' : 'disconnected';
+      const lastError = active
+        ? null
+        : state.enabled
+          ? 'В настройках Telegram у бота нет права отвечать'
+          : 'Бот отключён в настройках Telegram для бизнеса';
+      await this.prisma.withTenant(existing.tenantId, (tx) =>
+        tx.channel.update({
+          where: { id: existing.id },
+          data: { status, lastError, ...(active ? { connectedAt: new Date() } : {}) },
+        }),
+      );
+      await this.realtime.publish(existing.tenantId, WS_EVENTS.channelStatus, {
+        id: existing.id,
+        status,
+        lastError,
+      });
+      return existing.id;
+    }
+
+    if (!state.enabled) return null;
+    const tenantId = await this.redis.get(telegramOwnerKey(ev.externalUserId));
+    if (!tenantId) {
+      await this.replyFromSharedBot(
+        ev.externalChatId,
+        'Чтобы бот отвечал от имени вашей компании, сначала откройте ссылку подключения из Javob ' +
+          '(Каналы → Telegram → Личный аккаунт), затем добавьте бота снова.',
+      );
+      return null;
+    }
+    const id = uuidv7();
+    await this.prisma.withTenant(tenantId, (tx) =>
+      tx.channel.create({
+        data: {
+          id,
+          tenantId,
+          type: 'telegram',
+          mode: 'business',
+          externalId: ev.channelExternalId,
+          name: `Telegram Business${state.ownerName ? ` · ${state.ownerName}` : ''}`,
+          status: active ? 'active' : 'disconnected',
+          lastError: active ? null : 'В настройках Telegram у бота нет права отвечать',
+        },
+      }),
+    );
+    await this.realtime.publish(tenantId, WS_EVENTS.channelStatus, {
+      id,
+      status: active ? 'active' : 'disconnected',
+      lastError: null,
+    });
+    return id;
+  }
+
+  private async replyFromSharedBot(chatId: string, text: string): Promise<void> {
+    if (!this.env.TELEGRAM_SHARED_BOT_TOKEN) return;
+    try {
+      await this.telegramApi.call(this.env.TELEGRAM_SHARED_BOT_TOKEN, 'sendMessage', {
+        chat_id: chatId,
+        text,
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Shared bot reply failed: ${error instanceof Error ? error.message : error}`,
+      );
+    }
+  }
+}

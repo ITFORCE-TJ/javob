@@ -19,7 +19,8 @@
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
-    "db:studio": "prisma studio"
+    "db:studio": "prisma studio",
+    "telegram:shared-webhook": "nest build && node dist/scripts/telegram-shared-webhook.js"
   },
   "dependencies": {
     "@javob/shared": "workspace:*",
@@ -28,12 +29,14 @@
     "@nestjs/platform-express": "^12.0.0",
     "@prisma/adapter-pg": "~7.10.0",
     "@prisma/client": "~7.10.0",
+    "bullmq": "^6.9.1",
     "helmet": "^8.1.0",
     "ioredis": "^5.8.0",
     "jose": "^6.3.1",
     "pg": "^8.16.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
+    "socket.io": "^4.8.4",
     "zod": "^4.1.0"
   },
   "devDependencies": {
@@ -46,6 +49,7 @@
     "@types/supertest": "^6.0.0",
     "dotenv": "^17.2.0",
     "prisma": "~7.10.0",
+    "socket.io-client": "^4.8.4",
     "supertest": "^7.1.0",
     "typescript": "~6.0.3",
     "unplugin-swc": "^1.5.0",

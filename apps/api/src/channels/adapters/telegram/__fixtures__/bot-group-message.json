@@ -1,0 +1,10 @@
+{
+  "update_id": 900000003,
+  "message": {
+    "message_id": 7,
+    "from": { "id": 5550002, "is_bot": false, "first_name": "Гость" },
+    "chat": { "id": -1001234567890, "title": "Группа", "type": "supergroup" },
+    "date": 1766664120,
+    "text": "привет всем"
+  }
+}

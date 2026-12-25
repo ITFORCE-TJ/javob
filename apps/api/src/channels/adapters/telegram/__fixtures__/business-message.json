@@ -1,0 +1,11 @@
+{
+  "update_id": 900000011,
+  "business_message": {
+    "business_connection_id": "bc-test-connection-1",
+    "message_id": 1001,
+    "from": { "id": 5550003, "is_bot": false, "first_name": "Нилуфар" },
+    "chat": { "id": 5550003, "first_name": "Нилуфар", "type": "private" },
+    "date": 1766664300,
+    "text": "Здравствуйте, диван ещё в наличии?"
+  }
+}

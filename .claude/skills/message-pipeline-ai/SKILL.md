@@ -15,7 +15,8 @@ description: The Javob message pipeline (webhook -> ingest -> decide -> AI -> ou
    (duplicate external id = already processed, stop) -> update `last_customer_msg_at`,
    `last_message_at`, `unread_count` -> emit `message.created` over WebSocket -> mark the
    webhook event processed.
-3. **Decide**: if `conversation.mode = human` or it has an assignee, stop (operator answers).
+3. **Decide** (week 3; until then new conversations start in `human` mode, see
+   `INITIAL_CONVERSATION_MODE` in `ingest/ingest.service.ts`): if `conversation.mode = human` or it has an assignee, stop (operator answers).
    If `ai` or `ai_draft`, enqueue `ai-reply` with `delay = ai_settings.reply_delay_sec` (default
    3 s) and `jobId = conversationId`, so a burst of customer messages gets one answer.
 4. **AI (worker, `ai-reply`)**: see below. Result is a reply, a draft or a handoff.

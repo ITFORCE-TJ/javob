@@ -10,6 +10,6 @@
 
 {$API_DOMAIN} {
 	encode zstd gzip
-	# REST, webhooks (Telegram, Meta) and, from week 2, WebSocket.
+	# REST, webhooks (Telegram, Meta) and WebSocket (/ws).
 	reverse_proxy api:4000
 }

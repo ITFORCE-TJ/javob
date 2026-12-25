@@ -83,8 +83,12 @@ CREATE POLICY tenant_isolation ON "contacts"
 `ALTER TABLE ... ENABLE ROW LEVEL SECURITY;` + the `tenant_isolation` policy above, and its name
 in `TENANT_TABLES` in `apps/api/test/tenant-isolation.e2e.test.ts` (the test fails otherwise).
 
-`webhook_events.tenant_id` is NULL until the channel is resolved; week 2 adds a separate webhook
-DB role and policy for that (javob_app cannot see unresolved events).
+`webhook_events.tenant_id` is NULL until the channel is resolved. Instead of a second DB role,
+migration `*_webhooks` adds SECURITY DEFINER functions (`webhook_channel_by_id`,
+`webhook_channel_by_external`, `webhook_event_insert|claim|finish`, `webhook_events_pending`,
+`webhook_events_purge`) that return only what the receiver and the ingest worker need (never
+credentials). Call them through `WebhookEventsRepository`. A function returning `void` must be
+called with `$executeRaw` (`$queryRaw` cannot deserialize void).
 
 Known gap: foreign keys are checked without RLS, so code must never take a related id (contact,
 channel...) from a request without loading it inside `withTenant` first.

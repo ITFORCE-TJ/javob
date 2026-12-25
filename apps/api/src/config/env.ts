@@ -4,6 +4,10 @@ const booleanFlag = z
   .enum(['true', 'false', '1', '0'])
   .transform((value) => value === 'true' || value === '1');
 
+/** Optional value where an empty string (e.g. `KEY=` in .env or docker compose) means "not set". */
+const optional = <T extends z.ZodType>(schema: T) =>
+  z.preprocess((value) => (value === '' ? undefined : value), schema.optional());
+
 const secret = (name: string) =>
   z
     .string({ error: `${name} is required` })
@@ -73,6 +77,20 @@ const envSchema = z.object({
     .string()
     .default('')
     .transform((value, ctx) => parseOldKeys(value, ctx)),
+
+  // --- Channels (week 2) ---
+  /** Public HTTPS address of this API: Telegram and Meta send webhooks here. */
+  PUBLIC_API_URL: z.string().url().default('http://localhost:4000'),
+  /** Telegram Bot API base URL (override only in tests or for a local Bot API server). */
+  TELEGRAM_API_URL: z.string().url().default('https://api.telegram.org'),
+  /** Shared bot for Telegram Business connections (@JavobBot). Optional: without it only own bots work. */
+  TELEGRAM_SHARED_BOT_TOKEN: optional(z.string()),
+  /** Username of the shared bot without @, for the t.me/<bot>?start=<token> link. */
+  TELEGRAM_SHARED_BOT_USERNAME: optional(z.string().regex(/^[A-Za-z0-9_]{5,32}$/)),
+  /** secret_token of the shared bot's webhook (1-256 chars of A-Z a-z 0-9 _ -). */
+  TELEGRAM_SHARED_WEBHOOK_SECRET: optional(
+    z.string().regex(/^[A-Za-z0-9_-]{16,256}$/, 'must be 16-256 characters of A-Z a-z 0-9 _ -'),
+  ),
 
   CORS_ORIGINS: z
     .string()

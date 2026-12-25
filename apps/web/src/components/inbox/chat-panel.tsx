@@ -1,0 +1,308 @@
+'use client';
+
+import {
+  type ConversationDetail,
+  type ConversationMode,
+  type MessageItem,
+  type NormalizedAttachment,
+  type OutboundAttachment,
+} from '@javob/shared';
+import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/cn';
+import { CHANNEL_NAMES, contactName, MODE_OPTIONS, sendErrorText } from '@/lib/inbox-format';
+import { LocalTime } from '@/components/local-time';
+import { ContactAvatar } from './avatar';
+
+const ATTACHMENT_LABELS: Record<string, string> = {
+  image: 'Фото',
+  video: 'Видео',
+  audio: 'Аудио',
+  document: 'Документ',
+  sticker: 'Стикер',
+  other: 'Файл',
+};
+
+function Attachments({ items }: { items: (NormalizedAttachment | OutboundAttachment)[] }) {
+  if (!items.length) return null;
+  return (
+    <span className="flex flex-wrap gap-1.5">
+      {items.map((a, i) => {
+        const label = `${ATTACHMENT_LABELS[a.type] ?? 'Файл'}${a.fileName ? `: ${a.fileName}` : ''}`;
+        return 'url' in a ? (
+          <a
+            key={i}
+            href={a.url}
+            target="_blank"
+            rel="noreferrer noopener"
+            className="rounded-[8px] bg-hover px-2 py-1 text-[12px] font-medium underline underline-offset-2"
+          >
+            {label}
+          </a>
+        ) : (
+          <span key={i} className="rounded-[8px] bg-hover px-2 py-1 text-[12px] font-medium">
+            {label}
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
+function statusText(m: MessageItem): string | null {
+  if (m.direction !== 'out') return null;
+  if (m.deliveryStatus === 'pending') return 'отправляется…';
+  if (m.deliveryStatus === 'failed') return `не доставлено: ${sendErrorText(m.errorCode)}`;
+  if (m.deliveryStatus === 'read') return 'прочитано';
+  return 'отправлено';
+}
+
+function Bubble({ message, name }: { message: MessageItem; name: string }) {
+  const incoming = message.direction === 'in';
+  const status = statusText(message);
+  const author =
+    message.senderType === 'ai'
+      ? 'AI-ассистент'
+      : message.senderType === 'operator'
+        ? 'Оператор'
+        : null;
+  return (
+    <li className={cn('flex items-end gap-2', incoming ? 'justify-start' : 'justify-end')}>
+      {incoming && <ContactAvatar name={name} size="sm" />}
+      <div
+        className={cn('flex max-w-[78%] flex-col gap-1', incoming ? 'items-start' : 'items-end')}
+      >
+        <div
+          className={cn(
+            'flex flex-col gap-2 whitespace-pre-wrap break-words rounded-[14px] border px-3.5 py-2.5 text-[13.5px] leading-relaxed',
+            incoming ? 'border-line bg-panel-2' : 'border-transparent',
+            !incoming && message.senderType === 'ai' && 'bg-ai-soft text-text',
+            !incoming && message.senderType !== 'ai' && 'bg-op-soft text-text',
+            message.deliveryStatus === 'failed' && 'border-bad',
+          )}
+        >
+          {message.text && <span>{message.text}</span>}
+          <Attachments items={message.attachments} />
+        </div>
+        <span
+          className={cn(
+            'px-1 text-[11px] text-muted',
+            message.deliveryStatus === 'failed' && 'font-medium text-bad',
+          )}
+        >
+          {author && `${author} · `}
+          <LocalTime iso={message.createdAt} />
+          {status && ` · ${status}`}
+        </span>
+      </div>
+    </li>
+  );
+}
+
+export function ChatPanel({
+  detail,
+  messages,
+  hasOlder,
+  loading,
+  onBack,
+  onSend,
+  onMode,
+  onClose,
+  onOlder,
+}: {
+  detail: ConversationDetail | null;
+  messages: MessageItem[];
+  hasOlder: boolean;
+  loading: boolean;
+  onBack: () => void;
+  onSend: (text: string) => Promise<string | null>;
+  onMode: (mode: ConversationMode) => void;
+  onClose: () => void;
+  onOlder: () => void;
+}) {
+  const [text, setText] = useState('');
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const listRef = useRef<HTMLOListElement>(null);
+  const lastId = messages.at(-1)?.id;
+
+  useEffect(() => {
+    const el = listRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [lastId, detail?.id]);
+
+  useEffect(() => {
+    setText('');
+    setError(null);
+  }, [detail?.id]);
+
+  if (!detail) {
+    return (
+      <section className="hidden min-h-0 flex-col items-center justify-center gap-2 p-10 text-center lg:flex">
+        <h2 className="font-display text-lg font-semibold">Выберите диалог</h2>
+        <p className="max-w-xs text-[13px] text-muted">
+          Сообщения клиентов появляются здесь сразу, как только они пишут в подключённый канал.
+        </p>
+      </section>
+    );
+  }
+
+  const name = contactName(detail);
+  const closed = detail.status === 'closed';
+  const blockedReason = closed
+    ? 'Диалог закрыт'
+    : !detail.canReply
+      ? 'Клиент писал больше 24 часов назад: этот канал не позволяет ответить сейчас'
+      : null;
+
+  async function submit(event?: FormEvent) {
+    event?.preventDefault();
+    const value = text.trim();
+    if (!value || sending || blockedReason) return;
+    setSending(true);
+    setError(null);
+    const failure = await onSend(value);
+    setSending(false);
+    if (failure) setError(failure);
+    else setText('');
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      void submit();
+    }
+  }
+
+  return (
+    <section aria-label={`Диалог: ${name}`} className="flex min-h-0 flex-col">
+      <header className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3">
+        <Button
+          variant="ghost"
+          icon
+          className="lg:hidden"
+          aria-label="К списку диалогов"
+          onClick={onBack}
+        >
+          ←
+        </Button>
+        <ContactAvatar name={name} channel={detail.channel.type} />
+        <div className="flex min-w-[150px] flex-1 flex-col">
+          <span className="truncate text-[14px] font-semibold">{name}</span>
+          <span className="truncate text-[12px] text-muted">
+            {CHANNEL_NAMES[detail.channel.type]} · {detail.channel.name}
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          <div
+            role="radiogroup"
+            aria-label="Кто отвечает"
+            className="flex gap-1 rounded-control bg-hover p-1"
+          >
+            {MODE_OPTIONS.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                role="radio"
+                aria-checked={detail.mode === option.value}
+                disabled={closed}
+                onClick={() => onMode(option.value)}
+                className={cn(
+                  'min-h-[30px] cursor-pointer rounded-[8px] px-2.5 text-[12.5px] font-medium text-muted disabled:cursor-not-allowed',
+                  detail.mode === option.value && option.value === 'human' && 'bg-op text-white',
+                  detail.mode === option.value && option.value !== 'human' && 'bg-ai text-on-ai',
+                )}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+          {!closed && (
+            <Button variant="default" onClick={onClose} title="Закрыть диалог">
+              Закрыть
+            </Button>
+          )}
+        </div>
+      </header>
+
+      {detail.mode !== 'human' && !closed && (
+        <p className="border-b border-line bg-ai-soft px-4 py-2 text-[12.5px] text-ai-ink">
+          AI-ответы подключаются на следующем этапе. Пока отвечайте сами: ответ оператора переключит
+          диалог в режим «Оператор».
+        </p>
+      )}
+      {detail.replyWindowClosesAt && detail.canReply && (
+        <p className="border-b border-line px-4 py-2 text-[12px] text-muted">
+          Ответить можно до{' '}
+          {new Date(detail.replyWindowClosesAt).toLocaleString('ru-RU', {
+            day: 'numeric',
+            month: 'short',
+            hour: '2-digit',
+            minute: '2-digit',
+          })}
+          : потом канал не позволит написать первым.
+        </p>
+      )}
+
+      <ol
+        ref={listRef}
+        aria-live="polite"
+        className={cn(
+          'flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-4',
+          loading && 'opacity-60',
+        )}
+      >
+        {hasOlder && (
+          <li className="flex justify-center">
+            <button
+              type="button"
+              onClick={onOlder}
+              className="cursor-pointer rounded-full bg-hover px-3 py-1 text-[12px] font-medium text-muted"
+            >
+              Загрузить раньше
+            </button>
+          </li>
+        )}
+        {messages.map((m) => (
+          <Bubble key={m.id} message={m} name={name} />
+        ))}
+      </ol>
+
+      <form onSubmit={submit} className="border-t border-line p-3">
+        <label htmlFor="reply" className="sr-only">
+          Ответ клиенту
+        </label>
+        <div className="flex flex-col gap-2 rounded-[12px] border border-line bg-panel px-3 py-2 focus-within:border-ai focus-within:ring-2 focus-within:ring-ai/25">
+          <textarea
+            id="reply"
+            rows={2}
+            value={text}
+            maxLength={4096}
+            disabled={Boolean(blockedReason)}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={onKeyDown}
+            placeholder={
+              blockedReason ?? 'Напишите ответ… Enter отправит, Shift+Enter перенесёт строку'
+            }
+            className="min-h-[44px] resize-none bg-transparent text-[13.5px] text-text outline-none placeholder:text-muted disabled:cursor-not-allowed"
+          />
+          <div className="flex items-center justify-between gap-2">
+            <span
+              className={cn('text-[12px]', error ? 'text-bad' : 'text-muted')}
+              role={error ? 'alert' : undefined}
+            >
+              {error ?? (blockedReason ? '' : 'Ответ уйдёт клиенту от имени компании')}
+            </span>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={!text.trim() || sending || Boolean(blockedReason)}
+            >
+              {sending ? 'Отправляем…' : 'Отправить'}
+            </Button>
+          </div>
+        </div>
+      </form>
+    </section>
+  );
+}
