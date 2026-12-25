@@ -1,0 +1,21 @@
+# Variant for a server that already runs its own reverse proxy (Caddy, nginx) on ports 80/443.
+# The bundled caddy service is not started; web and API listen on the server's loopback only,
+# and the host proxy forwards the two domains to them (blocks to add: Caddyfile.host).
+# Postgres, Redis and MinIO stay unpublished, inside the compose network.
+#
+# Turn it on once in deploy/staging/.env, then every `docker compose` command uses it:
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.host-caddy.yml
+#   WEB_HOST_PORT=3200
+#   API_HOST_PORT=4200
+services:
+  caddy:
+    # Only starts with `--profile bundled-caddy`, i.e. never in this variant.
+    profiles: ['bundled-caddy']
+
+  api:
+    ports:
+      - '127.0.0.1:${API_HOST_PORT:-4200}:4000'
+
+  web:
+    ports:
+      - '127.0.0.1:${WEB_HOST_PORT:-3200}:3000'

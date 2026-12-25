@@ -57,6 +57,10 @@ docker compose up -d --build
 docker compose ps                          # migrate: exited (0); api, web: healthy
 ```
 
+Если на сервере уже работает свой Caddy или nginx на портах 80 и 443, свой Caddy из Javob не
+запускается: раздел «Behind an existing Caddy» в `deploy/staging/README.md` (переменная
+`COMPOSE_FILE` в `.env` и блоки из `deploy/staging/Caddyfile.host`).
+
 Проверка после запуска:
 
 - [ ] `https://API_DOMAIN/health/ready` показывает database и redis `up`.

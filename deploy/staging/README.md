@@ -29,6 +29,29 @@ Security applies) → `web` → `caddy` gets certificates.
 Check: `https://API_DOMAIN/health/ready` shows database and redis `up`, and
 `https://APP_DOMAIN/register` opens the registration form.
 
+## Behind an existing Caddy
+
+When the server already runs Caddy (or nginx) on ports 80 and 443 for other sites, Javob runs
+without its own `caddy` service and the host proxy forwards the two domains to it.
+
+1. In `.env` uncomment `COMPOSE_FILE`, `WEB_HOST_PORT` and `API_HOST_PORT` (the defaults 3200 and
+   4200 must be free: `sudo ss -tlnp | grep -E ':(3200|4200) '` prints nothing). Every
+   `docker compose` command in this folder then uses `docker-compose.host-caddy.yml`: web on
+   `127.0.0.1:3200`, API on `127.0.0.1:4200`, no `caddy` container. `ACME_EMAIL` still has to be set.
+2. `docker compose up -d --build`, then `curl -s http://127.0.0.1:4200/health/ready`.
+3. Append the blocks from `Caddyfile.host` to the host's Caddyfile with your two domains, then
+   check and reload without dropping the other sites:
+
+   ```bash
+   sudo cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak-$(date +%F)
+   sudo caddy validate --config /etc/caddy/Caddyfile
+   sudo systemctl reload caddy      # graceful: running sites keep serving
+   ```
+
+4. `https://API_DOMAIN/health/ready` and `https://APP_DOMAIN/register` open with valid certificates.
+
+If `caddy validate` fails, nothing has changed yet: fix the file or restore the `.bak` copy.
+
 ## Update
 
 ```bash
