@@ -1,12 +1,13 @@
 'use client';
 
-import { type MeResponse, type UserRole } from '@javob/shared';
+import { type MeResponse } from '@javob/shared';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { type ReactNode, useState } from 'react';
 import { icons } from '@/components/icons';
 import { Logo } from '@/components/logo';
 import { cn } from '@/lib/cn';
+import { ROLE_LABELS } from '@/lib/team-format';
 
 type NavItem = { href: string; label: string; icon: ReactNode; ready: boolean };
 
@@ -25,23 +26,17 @@ const sections: { title: string; items: NavItem[] }[] = [
       { href: '/channels', label: 'Каналы', icon: icons.channels, ready: true },
       { href: '/ai', label: 'AI и шаблоны', icon: icons.ai, ready: true },
       { href: '/knowledge', label: 'База знаний', icon: icons.knowledge, ready: true },
-      { href: '/team', label: 'Команда', icon: icons.team, ready: false },
+      { href: '/team', label: 'Команда', icon: icons.team, ready: true },
     ],
   },
   {
     title: 'Компания',
     items: [
-      { href: '/analytics', label: 'Аналитика', icon: icons.analytics, ready: false },
+      { href: '/analytics', label: 'Аналитика', icon: icons.analytics, ready: true },
       { href: '/billing', label: 'Тариф и оплата', icon: icons.billing, ready: false },
     ],
   },
 ];
-
-const ROLE_LABELS: Record<UserRole, string> = {
-  owner: 'Владелец',
-  admin: 'Администратор',
-  operator: 'Оператор',
-};
 
 export function Sidebar({ account }: { account: MeResponse }) {
   const pathname = usePathname();

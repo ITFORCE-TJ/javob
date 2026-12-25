@@ -83,7 +83,15 @@ Set `conversation.mode = human`, insert `handoffs(reason, details)`, delete pend
 `off_hours_message_ru|tg` outside `ai_settings.working_hours` (tenant time zone); in `ai_draft`
 mode nothing is sent. Operator actions: replying in `ai` mode takes over (human + assign), in
 `ai_draft` mode keeps the mode; `PATCH mode=ai|ai_draft` from human unassigns, resolves handoffs and
-resets `ai_failures_in_row`.
+resets `ai_failures_in_row`. After the handoff `AssignmentService.tryAutoAssign` gives the
+conversation to an operator if the company uses round robin (week 5).
+
+### Limits (week 5)
+
+- Plan: when `usage_counters.ai_replies` of the month reaches the plan's `aiRepliesPerMonth`, the AI
+  keeps answering but only as drafts (`Loaded.forceDraft`); nothing is lost.
+- Budget: when today's (UTC) `ai_runs.cost_usd` of the company reaches `AI_DAILY_BUDGET_USD`, the AI
+  makes no LLM call and hands off with reason `budget`.
 
 ### Drafts
 

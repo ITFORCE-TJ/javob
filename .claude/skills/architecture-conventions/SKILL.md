@@ -44,7 +44,10 @@ gateway at `/ws`, single-use tickets), `worker/` (WorkerModule, processors, main
 Done in week 3: `ai` (`AiProvidersModule` global: LLM + embeddings clients; `decide.ts` pure
 decision; `AiReplyService` worker step; settings and runs API), `knowledge` (documents, extraction,
 chunking, kb-index, vector search), `templates` (CRUD + keyword matching).
-Planned: `analytics`.
+Done in week 5: `team` (PresenceService in Redis, AssignmentService round robin, plan limits),
+`contacts` (cards, merge, CSV export, deletion), `company` (plan usage, team settings, company
+deletion), `analytics` (summary SQL, reply times), `ops` (Sentry, /metrics, alerts),
+`auth/api-rate-limit.guard.ts`; conversation notes live in `conversations`.
 
 ## Multi-tenancy (non-negotiable)
 
@@ -73,6 +76,16 @@ Planned: `analytics`.
 - Every new tenant-owned table needs: `tenant_id` column + FK, an index starting with
   `tenant_id`, an RLS policy, and a line in the tenant-isolation e2e test.
 - Knowledge search always filters `tenant_id` (one company's AI never sees another's documents).
+
+## Inbox visibility and assignment (week 5)
+
+- Operators see their own and unassigned conversations only (`ConversationsService.find`/`list`);
+  owners and admins see all. A reply to a conversation assigned to someone else is refused with
+  `ASSIGNED_TO_OTHER`; managers reassign, operators take only unassigned ones.
+- Presence = Redis key `presence:u:<userId>` with a 90 s TTL, refreshed by the WebSocket gateway.
+  Do not store "online" in the database.
+- Round robin (`AssignmentService.autoAssign`) runs after a handoff, after a customer message in a
+  waiting conversation and every minute (`round_robin_queue()`); one advisory lock per company.
 
 ## Conventions
 

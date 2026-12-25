@@ -4,6 +4,7 @@ import { type ChannelItem, type TelegramBusinessLink, WS_EVENTS } from '@javob/s
 import { type Redis } from 'ioredis';
 import { type AuthContext } from '../auth/auth-context';
 import { writeAudit } from '../audit/audit';
+import { assertPlanAllows } from '../team/plan-limits';
 import { apiError, isUniqueViolation, notFound } from '../common/errors';
 import { isUuid, uuidv7 } from '../common/uuid7';
 import { ENV } from '../config/config.module';
@@ -80,12 +81,17 @@ export class ChannelsService {
     const externalId = String(bot.id);
     const name = bot.username ? `@${bot.username}` : bot.first_name;
 
-    const existing = await this.prisma.withTenant(auth.tenantId, (tx) =>
-      tx.channel.findFirst({
+    // Checked before Telegram's webhook is touched: a channel over the plan is never half-connected.
+    const existing = await this.prisma.withTenant(auth.tenantId, async (tx) => {
+      const row = await tx.channel.findFirst({
         where: { tenantId: auth.tenantId, type: 'telegram', externalId },
-        select: { id: true },
-      }),
-    );
+        select: { id: true, status: true },
+      });
+      if (!row || row.status === 'disconnected') {
+        await assertPlanAllows(tx, auth.tenantId, 'channels');
+      }
+      return row;
+    });
     const channelId = existing?.id ?? uuidv7();
     const secret = randomWebhookSecret();
     const webhookUrl = `${this.env.PUBLIC_API_URL.replace(/\/+$/, '')}/webhooks/telegram/${channelId}`;

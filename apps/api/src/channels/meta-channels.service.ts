@@ -13,6 +13,7 @@ import {
 import { type Redis } from 'ioredis';
 import { type AuthContext } from '../auth/auth-context';
 import { writeAudit } from '../audit/audit';
+import { assertPlanAllows } from '../team/plan-limits';
 import { apiError, isUniqueViolation, notFound } from '../common/errors';
 import { isUuid, uuidv7 } from '../common/uuid7';
 import { ENV } from '../config/config.module';
@@ -570,12 +571,16 @@ export class MetaChannelsService {
       tokenExpiresAt: Date | null;
     },
   ): Promise<ChannelItem> {
-    const existing = await this.prisma.withTenant(auth.tenantId, (tx) =>
-      tx.channel.findFirst({
+    const existing = await this.prisma.withTenant(auth.tenantId, async (tx) => {
+      const row = await tx.channel.findFirst({
         where: { tenantId: auth.tenantId, type: input.type, externalId: input.externalId },
-        select: { id: true },
-      }),
-    );
+        select: { id: true, status: true },
+      });
+      if (!row || row.status === 'disconnected') {
+        await assertPlanAllows(tx, auth.tenantId, 'channels');
+      }
+      return row;
+    });
     const id = existing?.id ?? uuidv7();
     const data = {
       name: input.name,

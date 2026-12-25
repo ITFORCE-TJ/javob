@@ -51,6 +51,7 @@ export function toListItem(c: ConversationWithInclude): ConversationListItem {
     unreadCount: c.unreadCount,
     lastMessageAt: iso(c.lastMessageAt),
     assigneeId: c.assigneeId,
+    tags: c.tags,
     contact: {
       id: c.contact.id,
       name: c.contact.name,

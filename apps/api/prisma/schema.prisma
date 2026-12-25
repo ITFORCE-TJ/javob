@@ -116,6 +116,13 @@ enum HandoffReason {
   failures
   request
   error
+  budget
+}
+
+/// manual = shared queue; round_robin = in turn to available operators who are online.
+enum AssignmentMode {
+  manual
+  round_robin
 }
 
 enum WebhookSource {
@@ -135,6 +142,9 @@ model Tenant {
   status          TenantStatus @default(active)
   defaultLanguage Language     @default(ru) @map("default_language")
   timezone        String       @default("Asia/Dushanbe")
+  assignmentMode     AssignmentMode @default(manual) @map("assignment_mode")
+  /// Open conversations one operator gets at most from automatic assignment.
+  maxOpenPerOperator Int            @default(10) @map("max_open_per_operator")
   createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -155,6 +165,7 @@ model Tenant {
   webhookEvents     WebhookEvent[]
   usageCounters     UsageCounter[]
   auditLog          AuditLog[]
+  conversationNotes ConversationNote[]
 
   @@map("tenants")
 }
@@ -168,6 +179,10 @@ model User {
   role         UserRole  @default(operator)
   isOnline     Boolean   @default(false) @map("is_online")
   lastSeenAt   DateTime? @map("last_seen_at") @db.Timestamptz(6)
+  /// Takes part in automatic assignment (the user can pause it).
+  isAvailable    Boolean   @default(true) @map("is_available")
+  /// Last automatic assignment: round robin gives the next conversation to whoever waited longest.
+  lastAssignedAt DateTime? @map("last_assigned_at") @db.Timestamptz(6)
   createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -177,6 +192,7 @@ model User {
   sentMessages    Message[]      @relation("MessageSenderUser")
   resolvedHandoff Handoff[]      @relation("HandoffResolvedBy")
   auditEntries    AuditLog[]
+  notes           ConversationNote[]
 
   @@unique([tenantId, email])
   @@map("users")
@@ -301,11 +317,14 @@ model Conversation {
   messages Message[]
   aiRuns   AiRun[]
   handoffs Handoff[]
+  notes    ConversationNote[]
 
   // Partial unique index "conversations_channel_chat_open_key" (one open conversation per chat)
   // lives in the SQL migration: Prisma cannot express WHERE clauses on indexes.
   @@index([tenantId, status, lastMessageAt(sort: Desc)])
   @@index([channelId, externalChatId])
+  @@index([tenantId, createdAt])
+  @@index([tenantId, assigneeId])
   @@map("conversations")
 }
 
@@ -336,7 +355,27 @@ model Message {
   /// Deduplicates webhook retries: the same channel message is stored once.
   @@unique([channelId, externalMessageId])
   @@index([conversationId, createdAt])
+  /// Analytics per period and the send-failure alert (last 15 minutes across companies).
+  @@index([tenantId, createdAt])
+  @@index([createdAt])
   @@map("messages")
+}
+
+/// Internal note on a conversation: seen by the company's staff only, never sent or shown to the AI.
+model ConversationNote {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  conversationId String   @map("conversation_id") @db.Uuid
+  authorId       String?  @map("author_id") @db.Uuid
+  text           String
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  author       User?        @relation(fields: [authorId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, conversationId, createdAt])
+  @@map("conversation_notes")
 }
 
 // ---------- Templates ----------
@@ -499,6 +538,7 @@ model Handoff {
 
   @@index([tenantId, resolvedAt])
   @@index([conversationId])
+  @@index([tenantId, createdAt])
   @@map("handoffs")
 }
 

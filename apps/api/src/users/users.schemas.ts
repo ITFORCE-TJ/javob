@@ -17,6 +17,8 @@ export const updateUserSchema = z
     role: z.enum(USER_ROLES).optional(),
     /** Password reset by an owner/admin: signs the user out everywhere. */
     password: newPasswordSchema.optional(),
+    /** Takes part in automatic assignment (a user may change it for themselves). */
+    isAvailable: z.boolean().optional(),
   })
   .refine((v) => Object.values(v).some((x) => x !== undefined), 'Nothing to update');
 export type UpdateUserInput = z.infer<typeof updateUserSchema>;

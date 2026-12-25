@@ -72,7 +72,12 @@ that mapping in every new screen (pills, mode switch, inbox badges).
   connect wizard.
 - **AI и шаблоны**: persona, model, confidence threshold slider (default 0.7), handoff
   keywords, working hours, quick-reply templates with ru/tg bodies.
-- **Аналитика**: conversations, share resolved by AI, first response time, AI spend.
+- **Аналитика** (week 5, `/analytics`): period switch, KPI cards, daily bars (neutral / emerald /
+  amber), channels, handoff reasons, operators, questions without an answer.
+- **Команда** (week 5, `/team`): plan usage, assignment settings, members with online dot, load
+  and availability, company data (CSV export, company deletion for the owner).
+- Inbox week 5: queue filter, assignee control in the chat header, internal notes in the timeline,
+  conversation tags, full customer card with merge, toasts + browser notifications.
 
 ## Checking your work
 

@@ -1,12 +1,16 @@
+import { type MessageItem } from '@javob/shared';
 import { describe, expect, it } from 'vitest';
 import {
+  assigneeLabel,
   initials,
+  mergeTimeline,
   matchesFilter,
   previewText,
   previewTemplate,
   sendErrorText,
   sortConversations,
   timeLabel,
+  visibleNotes,
 } from './inbox-format';
 
 describe('inbox-format', () => {
@@ -24,6 +28,9 @@ describe('inbox-format', () => {
     expect(matchesFilter(item, 'mine', 'u2')).toBe(false);
     expect(matchesFilter({ ...item, status: 'closed' }, 'all', 'u1')).toBe(false);
     expect(matchesFilter({ ...item, mode: 'ai_draft' }, 'ai', 'u1')).toBe(true);
+    expect(matchesFilter(item, 'queue', 'u1')).toBe(false);
+    expect(matchesFilter({ ...item, assigneeId: null }, 'queue', 'u1')).toBe(true);
+    expect(matchesFilter({ ...item, assigneeId: null, mode: 'ai' }, 'queue', 'u1')).toBe(false);
   });
 
   it('sorts by last activity, newest first', () => {
@@ -50,6 +57,7 @@ describe('inbox-format', () => {
       unreadCount: 0,
       lastMessageAt: null,
       assigneeId: null,
+      tags: [],
       contact: { id: 'c', name: 'A', phone: null, profileName: null },
       channel: { id: 'ch', type: 'telegram' as const, name: 'bot' },
     };
@@ -82,5 +90,53 @@ describe('inbox-format', () => {
     expect(previewTemplate('Заказ {{1}} готов до {{2}}', ['1234', ''])).toBe(
       'Заказ 1234 готов до {{2}}',
     );
+  });
+});
+
+describe('timeline', () => {
+  const message = (id: string, createdAt: string): MessageItem => ({
+    id,
+    conversationId: 'c',
+    direction: 'in',
+    senderType: 'contact',
+    senderUserId: null,
+    text: id,
+    attachments: [],
+    deliveryStatus: 'delivered',
+    errorCode: null,
+    isDraft: false,
+    template: null,
+    createdAt,
+  });
+  const note = (id: string, createdAt: string) => ({
+    id,
+    conversationId: 'c',
+    authorId: 'u',
+    authorName: 'Ана',
+    text: id,
+    createdAt,
+  });
+
+  it('mergeTimeline puts notes among messages by time', () => {
+    const items = mergeTimeline(
+      [message('m1', '2026-12-25T10:00:00Z'), message('m2', '2026-12-25T10:05:00Z')],
+      [note('n1', '2026-12-25T10:02:00Z')],
+    );
+    expect(items.map((i) => i.id)).toEqual(['m1', 'n1', 'm2']);
+    expect(items[1]!.kind).toBe('note');
+  });
+
+  it('visibleNotes hides notes older than the loaded messages', () => {
+    const notes = [note('old', '2026-12-20T00:00:00Z'), note('new', '2026-12-25T10:02:00Z')];
+    expect(visibleNotes(notes, '2026-12-25T10:00:00Z', true).map((n) => n.id)).toEqual(['new']);
+    expect(visibleNotes(notes, '2026-12-25T10:00:00Z', false)).toHaveLength(2);
+  });
+
+  it('assigneeLabel', () => {
+    const names = new Map([['u2', 'Фарход']]);
+    expect(assigneeLabel(null, 'u1', names)).toBeNull();
+    expect(assigneeLabel('u1', 'u1', names)).toBe('вы');
+    expect(assigneeLabel('u2', 'u1', names)).toBe('Фарход');
+    expect(assigneeLabel('u3', 'u1', names)).toBe('другой сотрудник');
   });
 });

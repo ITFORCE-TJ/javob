@@ -15,6 +15,7 @@ import {
   type OutboundJob,
   QueueService,
 } from '../queues/queues.module';
+import { captureError } from '../ops/sentry';
 import { MaintenanceService } from './maintenance.service';
 
 export interface RunningWorkers {
@@ -141,7 +142,19 @@ export async function startWorkers(
           if (job.name === 'purge-webhook-events') await maintenance.purgeWebhookEvents();
           else if (job.name === 'refresh-instagram-tokens')
             await maintenance.refreshInstagramTokens();
-          else await maintenance.sweepWebhookEvents();
+          else {
+            // Every minute; one failing step must not stop the others.
+            for (const step of [
+              () => maintenance.sweepWebhookEvents(),
+              () => maintenance.assignWaiting(),
+              () => maintenance.checkAlerts(),
+            ]) {
+              await step().catch((error: unknown) => {
+                logger.error(`Maintenance step failed: ${String(error)}`);
+                captureError(error, { process: 'worker', queue: 'maintenance' });
+              });
+            }
+          }
         },
         { connection: connection(), concurrency: 1 },
       ),
@@ -151,6 +164,10 @@ export async function startWorkers(
   for (const worker of workers) {
     worker.on('failed', (job, error) => {
       logger.warn(`${worker.name} job ${job?.id ?? '?'} failed: ${error.message}`);
+      // Report only the last attempt: earlier ones are retried and usually succeed.
+      if (job && job.attemptsMade >= (job.opts.attempts ?? 1)) {
+        captureError(error, { process: 'worker', queue: worker.name });
+      }
     });
     worker.on('error', (error) => logger.error(`${worker.name}: ${error.message}`));
   }

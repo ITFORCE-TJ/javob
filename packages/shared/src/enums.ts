@@ -37,6 +37,8 @@ export const HANDOFF_REASONS = [
   'failures',
   'request',
   'error',
+  /** The company's daily AI spending limit is used up; operators answer until tomorrow. */
+  'budget',
 ] as const;
 export type HandoffReason = (typeof HANDOFF_REASONS)[number];
 

@@ -1,9 +1,12 @@
 import { CONVERSATION_FILTERS, CONVERSATION_MODES } from '@javob/shared';
 import { z } from 'zod';
+import { tagsSchema } from '../common/tags';
 
 export const listConversationsSchema = z.object({
   filter: z.enum(CONVERSATION_FILTERS).default('all'),
   status: z.enum(['open', 'closed']).default('open'),
+  /** Only conversations with this tag (conversation tags). */
+  tag: z.string().trim().min(1).max(80).optional(),
   cursor: z.uuid().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(30),
 });
@@ -53,8 +56,12 @@ export const updateConversationSchema = z
   .object({
     mode: z.enum(CONVERSATION_MODES).optional(),
     status: z.enum(['open', 'closed']).optional(),
-    /** Operators assign conversations to themselves or release them; assigning others is week 5. */
-    assignee: z.enum(['me']).nullable().optional(),
+    /** 'me', a user id (owners and admins only) or null to put it back into the queue. */
+    assignee: z
+      .union([z.literal('me'), z.uuid()])
+      .nullable()
+      .optional(),
+    tags: tagsSchema.optional(),
   })
   .refine((v) => Object.keys(v).length > 0, { message: 'Nothing to update' });
 export type UpdateConversationInput = z.infer<typeof updateConversationSchema>;
@@ -64,3 +71,6 @@ export const sendDraftSchema = z.object({
   text: z.string().trim().min(1).max(4096).optional(),
 });
 export type SendDraftInput = z.infer<typeof sendDraftSchema>;
+
+export const createNoteSchema = z.object({ text: z.string().trim().min(1).max(4000) });
+export type CreateNoteInput = z.infer<typeof createNoteSchema>;

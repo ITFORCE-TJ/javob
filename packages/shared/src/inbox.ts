@@ -11,8 +11,11 @@ import {
 } from './enums.js';
 import { type NormalizedAttachment, type OutboundAttachment } from './events.js';
 
-/** Inbox filters: all open, AI is answering, waiting for an operator, assigned to me. */
-export const CONVERSATION_FILTERS = ['all', 'ai', 'human', 'mine'] as const;
+/**
+ * Inbox filters: all open, AI is answering, with an operator, assigned to me, in the shared queue
+ * (with an operator but nobody took it). Operators never see conversations assigned to others.
+ */
+export const CONVERSATION_FILTERS = ['all', 'ai', 'human', 'mine', 'queue'] as const;
 export type ConversationFilter = (typeof CONVERSATION_FILTERS)[number];
 
 /** One connected channel (GET /api/v1/channels). Secrets are never returned. */
@@ -43,6 +46,8 @@ export interface ConversationListItem {
   unreadCount: number;
   lastMessageAt: string | null;
   assigneeId: string | null;
+  /** Conversation tags (the customer's own tags are on the contact). */
+  tags: string[];
   contact: ContactSummary;
   channel: { id: string; type: ChannelType; name: string };
   lastMessage: {

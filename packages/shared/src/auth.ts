@@ -40,6 +40,12 @@ export interface TeamMember extends AuthUser {
   isOnline: boolean;
   lastSeenAt: string | null;
   createdAt: string;
+  /** Takes part in automatic assignment (an operator can pause it, e.g. on a break). */
+  isAvailable: boolean;
+  /** Open conversations assigned to the user. */
+  openAssigned: number;
+  /** Median seconds from a customer message to this user's reply, last 30 days (null = no replies). */
+  medianReplySec: number | null;
 }
 
 /** `details` of a COMPANY_REQUIRED error: the email belongs to several companies. */

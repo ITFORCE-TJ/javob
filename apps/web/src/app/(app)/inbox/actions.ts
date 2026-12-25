@@ -1,11 +1,14 @@
 'use server';
 
 import {
+  type ContactDetail,
   type ConversationDetail,
   type ConversationFilter,
   type ConversationListItem,
   type ConversationMode,
+  type ConversationNoteItem,
   type ConversationPage,
+  type Language,
   type MessageItem,
   type MessagePage,
 } from '@javob/shared';
@@ -28,16 +31,28 @@ export async function fetchConversations(
   return toResult(() => serverApi<ConversationPage>(`/conversations?${query}`));
 }
 
+export interface OpenedConversation {
+  detail: ConversationDetail;
+  messages: MessagePage;
+  notes: ConversationNoteItem[];
+}
+
+/** Conversation, its latest messages and internal notes (notes failing to load do not block it). */
+export async function loadConversation(conversationId: string): Promise<OpenedConversation> {
+  const [detail, messages, notes] = await Promise.all([
+    serverApi<ConversationDetail>(`/conversations/${id(conversationId)}`),
+    serverApi<MessagePage>(`/conversations/${id(conversationId)}/messages`),
+    serverApi<ConversationNoteItem[]>(`/conversations/${id(conversationId)}/notes`).catch(
+      () => [] as ConversationNoteItem[],
+    ),
+  ]);
+  return { detail, messages, notes };
+}
+
 export async function fetchConversation(
   conversationId: string,
-): Promise<ActionResult<{ detail: ConversationDetail; messages: MessagePage }>> {
-  return toResult(async () => {
-    const [detail, messages] = await Promise.all([
-      serverApi<ConversationDetail>(`/conversations/${id(conversationId)}`),
-      serverApi<MessagePage>(`/conversations/${id(conversationId)}/messages`),
-    ]);
-    return { detail, messages };
-  });
+): Promise<ActionResult<OpenedConversation>> {
+  return toResult(() => loadConversation(conversationId));
 }
 
 export async function fetchOlderMessages(
@@ -65,7 +80,13 @@ export async function sendReply(
 
 export async function updateConversation(
   conversationId: string,
-  patch: { mode?: ConversationMode; status?: 'open' | 'closed'; assignee?: 'me' | null },
+  patch: {
+    mode?: ConversationMode;
+    status?: 'open' | 'closed';
+    /** 'me', another user's id (owner/admin only) or null to put it back in the queue. */
+    assignee?: string | null;
+    tags?: string[];
+  },
 ): Promise<ActionResult<ConversationDetail>> {
   return toResult(() =>
     serverApi<ConversationDetail>(`/conversations/${id(conversationId)}`, {
@@ -117,4 +138,82 @@ export async function sendTemplate(
       body: JSON.stringify({ template: { templateId, params } }),
     }),
   );
+}
+
+// ---------- Internal notes ----------
+
+export async function addNote(
+  conversationId: string,
+  text: string,
+): Promise<ActionResult<ConversationNoteItem>> {
+  return toResult(() =>
+    serverApi<ConversationNoteItem>(`/conversations/${id(conversationId)}/notes`, {
+      method: 'POST',
+      body: JSON.stringify({ text }),
+    }),
+  );
+}
+
+export async function deleteNote(
+  conversationId: string,
+  noteId: string,
+): Promise<ActionResult<null>> {
+  return toResult(async () => {
+    await serverApi<void>(`/conversations/${id(conversationId)}/notes/${id(noteId)}`, {
+      method: 'DELETE',
+    });
+    return null;
+  });
+}
+
+// ---------- Customer card ----------
+
+export async function fetchContact(contactId: string): Promise<ActionResult<ContactDetail>> {
+  return toResult(() => serverApi<ContactDetail>(`/contacts/${id(contactId)}`));
+}
+
+/** An emptied name or phone is sent as null (cleared). */
+export interface ContactPatch {
+  name?: string | null;
+  phone?: string | null;
+  language?: Language | null;
+  tags?: string[];
+  notes?: string | null;
+}
+
+export async function updateContact(
+  contactId: string,
+  patch: ContactPatch,
+): Promise<ActionResult<ContactDetail>> {
+  return toResult(() =>
+    serverApi<ContactDetail>(`/contacts/${id(contactId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  );
+}
+
+/** Moves the other card's channels and conversations into this one; the other card is deleted. */
+export async function mergeContact(
+  targetId: string,
+  sourceId: string,
+): Promise<ActionResult<ContactDetail>> {
+  return toResult(() =>
+    serverApi<ContactDetail>(`/contacts/${id(targetId)}/merge`, {
+      method: 'POST',
+      body: JSON.stringify({ sourceId }),
+    }),
+  );
+}
+
+/** Data deletion request: the contact with all conversations and messages (owner/admin). */
+export async function deleteContact(contactId: string): Promise<ActionResult<null>> {
+  return toResult(async () => {
+    await serverApi<void>(`/contacts/${id(contactId)}`, { method: 'DELETE' });
+    return null;
+  });
+}
+
+export async function fetchContactTags(): Promise<ActionResult<string[]>> {
+  return toResult(() => serverApi<string[]>('/contacts/tags'));
 }

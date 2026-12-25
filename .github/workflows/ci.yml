@@ -99,6 +99,12 @@ jobs:
           docker build -f apps/web/Dockerfile
           --build-arg NEXT_PUBLIC_API_URL=https://api.staging.example.tj -t javob-web:ci .
 
+      - name: Build backup image
+        run: docker build -t javob-backup:ci deploy/backup
+
+      - name: Backup scripts are valid shell
+        run: for f in deploy/backup/*.sh; do sh -n "$f"; done
+
       - name: API image starts and checks its config
         # Without env it must stop with a readable list of missing variables, not crash on import.
         run: |

@@ -1,13 +1,14 @@
 import {
   CONVERSATION_FILTERS,
-  type ConversationDetail,
   type ConversationFilter,
   type ConversationPage,
-  type MessagePage,
+  type TeamMember,
 } from '@javob/shared';
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { loadConversation } from '@/app/(app)/inbox/actions';
 import { InboxClient, type InboxInitial } from '@/components/inbox/inbox-client';
+import { NotificationsButton } from '@/components/notifier';
 import { PageHeader } from '@/components/page-header';
 import { Card } from '@/components/ui/card';
 import { Pill } from '@/components/ui/pill';
@@ -31,9 +32,11 @@ export default async function InboxPage({
   const params = await searchParams;
   const filter = parseFilter(params.filter);
   const me = await getMe();
-  const [page, channels] = await Promise.all([
+  const [page, channels, members] = await Promise.all([
     serverApi<ConversationPage>(`/conversations?filter=${filter}`),
     serverApi<{ id: string }[]>('/channels'),
+    // Names for assignees; the inbox still works without them.
+    serverApi<TeamMember[]>('/users').catch(() => [] as TeamMember[]),
   ]);
 
   if (channels.length === 0 && page.items.length === 0 && filter === 'all') {
@@ -69,13 +72,12 @@ export default async function InboxPage({
   let selected: InboxInitial['selected'] = null;
   if (wanted) {
     try {
-      const [detail, messages] = await Promise.all([
-        serverApi<ConversationDetail>(`/conversations/${encodeURIComponent(wanted)}`),
-        serverApi<MessagePage>(`/conversations/${encodeURIComponent(wanted)}/messages`),
-      ]);
-      selected = { detail, messages };
+      selected = await loadConversation(wanted);
     } catch (error) {
-      if (!(error instanceof ApiError) || (error.status !== 404 && error.status !== 400))
+      if (
+        !(error instanceof ApiError) ||
+        (error.status !== 404 && error.status !== 400 && error.status !== 403)
+      )
         throw error;
     }
   }
@@ -86,11 +88,14 @@ export default async function InboxPage({
       <PageHeader
         title="Inbox"
         subtitle={`Все каналы в одной ленте${waiting ? ` · ${waiting} ждут ответа оператора` : ''}`}
+        actions={<NotificationsButton />}
       />
+      {/* A new ?c= or ?filter= (a notification link) starts the inbox again with that conversation. */}
       <InboxClient
+        key={`${filter}:${selected?.detail.id ?? ''}`}
         initial={{ filter, page, selected }}
-        myUserId={me.user.id}
-        canManageChannels={me.user.role !== 'operator'}
+        members={members}
+        me={{ id: me.user.id, role: me.user.role }}
       />
     </>
   );

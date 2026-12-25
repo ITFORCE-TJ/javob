@@ -13,6 +13,9 @@ import { QueuesModule } from '../queues/queues.module';
 import { RealtimePublisherModule } from '../realtime/realtime.publisher';
 import { RedisModule } from '../redis/redis.module';
 import { WebhookEventsModule } from '../webhooks/webhook-events.module';
+import { PresenceModule } from '../team/presence.service';
+import { AssignmentModule } from '../team/team.module';
+import { OpsModule } from '../ops/ops.module';
 import { MaintenanceService } from './maintenance.service';
 
 /** Providers of the worker process (no HTTP). The queue consumers are in processors.ts. */
@@ -27,6 +30,9 @@ import { MaintenanceService } from './maintenance.service';
     ChannelsCoreModule,
     WebhookEventsModule,
     AiProvidersModule,
+    PresenceModule,
+    AssignmentModule,
+    OpsModule,
   ],
   providers: [
     IngestService,

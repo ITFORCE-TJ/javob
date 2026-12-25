@@ -32,7 +32,7 @@ describe('Health and schema (e2e, needs Postgres + Redis)', () => {
     expect(res.body.error.code).toBe('NOT_FOUND');
   });
 
-  it('migrations created all 18 tables and the pgvector extension', async () => {
+  it('migrations created all 19 tables and the pgvector extension', async () => {
     const prisma = app.get(PrismaService);
     const tables = await prisma.$queryRaw<{ table_name: string }[]>`
       SELECT table_name FROM information_schema.tables
@@ -45,6 +45,7 @@ describe('Health and schema (e2e, needs Postgres + Redis)', () => {
         'channels',
         'contact_identities',
         'contacts',
+        'conversation_notes',
         'conversations',
         'handoffs',
         'kb_chunks',

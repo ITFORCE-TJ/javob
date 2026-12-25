@@ -85,5 +85,10 @@ export const WS_EVENTS = {
   channelStatus: 'channel.status',
   typing: 'typing',
   presence: 'presence',
+  conversationAssigned: 'conversation.assigned',
+  noteCreated: 'note.created',
+  noteDeleted: 'note.deleted',
+  /** A contact was merged into another one: the web app reloads cards that show `sourceId`. */
+  contactMerged: 'contact.merged',
 } as const;
 export type WsEventName = (typeof WS_EVENTS)[keyof typeof WS_EVENTS];
