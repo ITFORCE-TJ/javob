@@ -1,19 +1,15 @@
 import { type INestApplication } from '@nestjs/common';
-import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { AppModule } from '../src/app.module';
-import { configureApp } from '../src/bootstrap';
+import { uuidv7 } from '../src/common/uuid7';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { createTestApp, deleteTenants } from './helpers';
 
 describe('Health and schema (e2e, needs Postgres + Redis)', () => {
   let app: INestApplication;
 
   beforeAll(async () => {
-    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
-    app = moduleRef.createNestApplication();
-    configureApp(app);
-    await app.init();
+    app = await createTestApp();
   });
 
   afterAll(async () => {
@@ -68,14 +64,19 @@ describe('Health and schema (e2e, needs Postgres + Redis)', () => {
     expect(ext).toHaveLength(1);
   });
 
-  it('a tenant row gets a time-ordered UUID v7 id', async () => {
+  it('rows get time-ordered UUID v7 ids from Prisma', async () => {
     const prisma = app.get(PrismaService);
-    const slug = `e2e-${Date.now()}`;
-    const tenant = await prisma.tenant.create({ data: { name: 'E2E', slug } });
+    const tenantId = uuidv7();
     try {
-      expect(tenant.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-/);
+      const user = await prisma.withTenant(tenantId, async (tx) => {
+        await tx.tenant.create({ data: { id: tenantId, name: 'E2E', slug: `e2e-${Date.now()}` } });
+        return tx.user.create({
+          data: { tenantId, email: 'v7@example.test', passwordHash: 'x', name: 'V7' },
+        });
+      });
+      expect(user.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-/);
     } finally {
-      await prisma.tenant.delete({ where: { id: tenant.id } });
+      await deleteTenants(app, [tenantId]);
     }
   });
 });

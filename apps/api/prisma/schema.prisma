@@ -136,22 +136,23 @@ model Tenant {
   createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  users              User[]
-  channels           Channel[]
-  contacts           Contact[]
-  contactIdentities  ContactIdentity[]
-  conversations      Conversation[]
-  messages           Message[]
-  templates          Template[]
-  waTemplates        WaTemplate[]
-  kbDocuments        KbDocument[]
-  kbChunks           KbChunk[]
-  aiSettings         AiSettings?
-  aiRuns             AiRun[]
-  handoffs           Handoff[]
-  webhookEvents      WebhookEvent[]
-  usageCounters      UsageCounter[]
-  auditLog           AuditLog[]
+  users             User[]
+  refreshTokens     RefreshToken[]
+  channels          Channel[]
+  contacts          Contact[]
+  contactIdentities ContactIdentity[]
+  conversations     Conversation[]
+  messages          Message[]
+  templates         Template[]
+  waTemplates       WaTemplate[]
+  kbDocuments       KbDocument[]
+  kbChunks          KbChunk[]
+  aiSettings        AiSettings?
+  aiRuns            AiRun[]
+  handoffs          Handoff[]
+  webhookEvents     WebhookEvent[]
+  usageCounters     UsageCounter[]
+  auditLog          AuditLog[]
 
   @@map("tenants")
 }
@@ -179,8 +180,11 @@ model User {
   @@map("users")
 }
 
+/// One row per refresh token (the token itself is a JWT whose `jti` is this id; only its SHA-256 is
+/// stored). Rotated on every refresh; a reused revoked token revokes all of the user's sessions.
 model RefreshToken {
   id        String    @id @default(uuid(7)) @db.Uuid
+  tenantId  String    @map("tenant_id") @db.Uuid
   userId    String    @map("user_id") @db.Uuid
   tokenHash String    @map("token_hash")
   expiresAt DateTime  @map("expires_at") @db.Timestamptz(6)
@@ -188,8 +192,10 @@ model RefreshToken {
   userAgent String?   @map("user_agent")
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  @@index([tenantId])
   @@index([userId])
   @@map("refresh_tokens")
 }
