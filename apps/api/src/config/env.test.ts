@@ -35,4 +35,22 @@ describe('parseEnv', () => {
       parseEnv({ ...base, JWT_ACCESS_SECRET: 'short', SECRETS_ENCRYPTION_KEY: 'abc' }),
     ).toThrow(/JWT_ACCESS_SECRET[\s\S]*SECRETS_ENCRYPTION_KEY/);
   });
+
+  it('AI is off by default and real providers need their keys', () => {
+    const env = parseEnv(base);
+    expect(env.AI_PROVIDER).toBe('off');
+    expect(env.EMBEDDINGS_PROVIDER).toBe('off');
+    expect(env.AI_MODEL).toBe('claude-opus-5-6');
+    expect(() => parseEnv({ ...base, AI_PROVIDER: 'anthropic' })).toThrow(/ANTHROPIC_API_KEY/);
+    expect(() => parseEnv({ ...base, EMBEDDINGS_PROVIDER: 'voyage' })).toThrow(/VOYAGE_API_KEY/);
+    const real = parseEnv({
+      ...base,
+      AI_PROVIDER: 'anthropic',
+      ANTHROPIC_API_KEY: 'sk-ant-test-key',
+      EMBEDDINGS_PROVIDER: 'voyage',
+      VOYAGE_API_KEY: 'pa-test-key-123',
+      KB_MIN_SCORE: '0.45',
+    });
+    expect(real.KB_MIN_SCORE).toBe(0.45);
+  });
 });

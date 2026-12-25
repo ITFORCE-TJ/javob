@@ -11,3 +11,8 @@ process.env.JWT_ACCESS_SECRET ??= 'test-access-secret-0123456789abcdef0123';
 process.env.JWT_REFRESH_SECRET ??= 'test-refresh-secret-0123456789abcdef012';
 process.env.SECRETS_ENCRYPTION_KEY ??= Buffer.alloc(32, 9).toString('base64');
 process.env.NODE_ENV = 'test';
+// Tests never call paid AI APIs, whatever apps/api/.env says; AI tests switch to the fakes themselves.
+process.env.AI_PROVIDER = 'off';
+process.env.EMBEDDINGS_PROVIDER = 'off';
+delete process.env.ANTHROPIC_API_KEY;
+delete process.env.VOYAGE_API_KEY;
