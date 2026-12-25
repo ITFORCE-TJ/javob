@@ -1,4 +1,8 @@
 import { Module } from '@nestjs/common';
+import { AiModule } from './ai/ai.module';
+import { AiProvidersModule } from './ai/ai-providers.module';
+import { KnowledgeModule } from './knowledge/knowledge.module';
+import { TemplatesModule } from './templates/templates.module';
 import { AuthModule } from './auth/auth.module';
 import { ChannelsCoreModule } from './channels/channels-core.module';
 import { ChannelsModule } from './channels/channels.module';
@@ -17,7 +21,7 @@ import { WebhooksModule } from './webhooks/webhooks.module';
 
 /**
  * Root module of the HTTP process: REST /api/v1, webhooks, WebSocket /ws. The worker process has
- * its own module (worker.ts). AI and knowledge modules land in week 3; see CLAUDE.md for the map.
+ * its own module (worker.ts). See CLAUDE.md for the module map.
  */
 @Module({
   imports: [
@@ -36,6 +40,10 @@ import { WebhooksModule } from './webhooks/webhooks.module';
     ChannelsModule,
     ConversationsModule,
     RealtimeModule,
+    AiProvidersModule,
+    AiModule,
+    KnowledgeModule,
+    TemplatesModule,
   ],
 })
 export class AppModule {}

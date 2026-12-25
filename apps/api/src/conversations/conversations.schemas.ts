@@ -48,3 +48,9 @@ export const updateConversationSchema = z
   })
   .refine((v) => Object.keys(v).length > 0, { message: 'Nothing to update' });
 export type UpdateConversationInput = z.infer<typeof updateConversationSchema>;
+
+/** POST /conversations/:id/draft/send: send the AI draft as is, or with the operator's edit. */
+export const sendDraftSchema = z.object({
+  text: z.string().trim().min(1).max(4096).optional(),
+});
+export type SendDraftInput = z.infer<typeof sendDraftSchema>;

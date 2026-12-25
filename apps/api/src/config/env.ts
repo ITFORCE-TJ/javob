@@ -92,6 +92,29 @@ const envSchema = z.object({
     z.string().regex(/^[A-Za-z0-9_-]{16,256}$/, 'must be 16-256 characters of A-Z a-z 0-9 _ -'),
   ),
 
+  // --- AI (week 3) ---
+  /**
+   * anthropic = Claude API (needs ANTHROPIC_API_KEY); fake = deterministic stand-in for tests and
+   * local runs without a key; off = no AI (new conversations go to operators).
+   */
+  AI_PROVIDER: z.enum(['anthropic', 'fake', 'off']).default('off'),
+  ANTHROPIC_API_KEY: optional(z.string().min(10)),
+  /** Default Claude model; a company can override it in ai_settings.model. */
+  AI_MODEL: z.string().min(3).default('claude-opus-5-6'),
+  /** Claude effort level (how much the model thinks). Short chat replies rarely need more. */
+  AI_EFFORT: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).default('medium'),
+  /** Give up on one AI call after this long (then retry once, then hand over). */
+  AI_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120_000).default(20_000),
+  /** voyage = Voyage AI embeddings (needs VOYAGE_API_KEY); fake = local hashing for tests; off. */
+  EMBEDDINGS_PROVIDER: z.enum(['voyage', 'fake', 'off']).default('off'),
+  VOYAGE_API_KEY: optional(z.string().min(10)),
+  /** Voyage model of the voyage-4 family (1024 dimensions, the size of kb_chunks.embedding). */
+  EMBEDDING_MODEL: z.enum(['voyage-4', 'voyage-4-lite', 'voyage-4-large']).default('voyage-4'),
+  /** Minimum cosine similarity of a knowledge chunk; default depends on the embeddings provider. */
+  KB_MIN_SCORE: optional(z.coerce.number().min(0).max(1)),
+  /** Voyage API base URL (override only in tests). */
+  VOYAGE_API_URL: z.string().url().default('https://api.voyageai.com/v1'),
+
   CORS_ORIGINS: z
     .string()
     .default('http://localhost:3000')
@@ -103,10 +126,27 @@ const envSchema = z.object({
     ),
 });
 
+const checkedEnvSchema = envSchema.superRefine((env, ctx) => {
+  if (env.AI_PROVIDER === 'anthropic' && !env.ANTHROPIC_API_KEY) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['ANTHROPIC_API_KEY'],
+      message: 'is required when AI_PROVIDER=anthropic',
+    });
+  }
+  if (env.EMBEDDINGS_PROVIDER === 'voyage' && !env.VOYAGE_API_KEY) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['VOYAGE_API_KEY'],
+      message: 'is required when EMBEDDINGS_PROVIDER=voyage',
+    });
+  }
+});
+
 export type Env = z.infer<typeof envSchema>;
 
 export function parseEnv(source: NodeJS.ProcessEnv = process.env): Env {
-  const result = envSchema.safeParse(source);
+  const result = checkedEnvSchema.safeParse(source);
   if (!result.success) {
     const problems = result.error.issues
       .map((issue) => `  - ${issue.path.join('.')}: ${issue.message}`)

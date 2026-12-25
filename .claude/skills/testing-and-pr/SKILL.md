@@ -29,7 +29,8 @@ lint, typecheck, unit tests, migrations, e2e, build. A PR merges only with CI gr
 | HTTP + DB + Redis               | Vitest + supertest + real Postgres | `apps/api/test/*.e2e.test.ts`       |
 | Shared helpers                  | Vitest                             | `packages/shared/src/*.test.ts`     |
 | Web helpers                     | Vitest                             | `apps/web/src/**/*.test.ts`         |
-| AI quality                      | eval set (week 3)                  | `apps/api/eval/`                    |
+| AI decision logic               | Vitest with `FakeLlmClient`        | `src/ai/decide.test.ts`             |
+| AI quality                      | eval set + `pnpm ai:eval`          | `apps/api/eval/dataset.json`        |
 
 Always-required tests:
 
@@ -41,6 +42,9 @@ Always-required tests:
 - **Idempotency** for anything fed by webhooks (duplicate event -> one row).
 - **Signature checks** for every webhook (valid, invalid, missing).
 - Bug fix -> a test that fails before the fix.
+- AI: tests and CI run with `AI_PROVIDER=fake` / `EMBEDDINGS_PROVIDER=fake` (the e2e test sets them).
+  Queue exact model answers with `FakeLlmClient.enqueue(...)`. Run `pnpm --filter @javob/api
+ai:eval` with real keys after every prompt change; it prints the cost of the run.
 
 E2E tests boot `AppModule` with `configureApp()` (same pipeline as production). Clean up rows
 you create; use unique slugs (`e2e-${Date.now()}`). API unit tests use SWC (`unplugin-swc`) so

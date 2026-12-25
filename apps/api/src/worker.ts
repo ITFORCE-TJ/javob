@@ -13,7 +13,7 @@ import { WorkerModule } from './worker/worker.module';
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.createApplicationContext(WorkerModule);
   const workers = await startWorkers(app);
-  Logger.log('Javob worker started: ingest, outbound, maintenance', 'Worker');
+  Logger.log('Javob worker started: ingest, ai-reply, outbound, kb-index, maintenance', 'Worker');
 
   let stopping = false;
   const stop = async (signal: string) => {

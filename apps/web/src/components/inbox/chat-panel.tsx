@@ -10,7 +10,13 @@ import {
 import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/cn';
-import { CHANNEL_NAMES, contactName, MODE_OPTIONS, sendErrorText } from '@/lib/inbox-format';
+import {
+  CHANNEL_NAMES,
+  contactName,
+  HANDOFF_REASON_LABELS,
+  MODE_OPTIONS,
+  sendErrorText,
+} from '@/lib/inbox-format';
 import { LocalTime } from '@/components/local-time';
 import { ContactAvatar } from './avatar';
 
@@ -99,6 +105,90 @@ function Bubble({ message, name }: { message: MessageItem; name: string }) {
   );
 }
 
+/** The AI's suggested reply in draft mode: send it, edit it first, or throw it away. */
+function DraftCard({
+  draft,
+  disabled,
+  onSend,
+  onReject,
+}: {
+  draft: MessageItem;
+  disabled: boolean;
+  onSend: (text?: string) => Promise<string | null>;
+  onReject: () => Promise<string | null>;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(draft.text ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setEditing(false);
+    setValue(draft.text ?? '');
+    setError(null);
+  }, [draft.id, draft.text]);
+
+  async function run(work: () => Promise<string | null>) {
+    setBusy(true);
+    setError(null);
+    const failure = await work();
+    setBusy(false);
+    if (failure) setError(failure);
+  }
+
+  return (
+    <section
+      aria-label="Черновик AI"
+      className="mx-3 mb-2 flex flex-col gap-2 rounded-[12px] border border-ai/40 bg-ai-soft px-3.5 py-3"
+    >
+      <span className="text-[12px] font-semibold text-ai-ink">
+        Черновик AI · клиент его ещё не видит
+      </span>
+      {editing ? (
+        <>
+          <label htmlFor="draft-edit" className="sr-only">
+            Текст черновика
+          </label>
+          <textarea
+            id="draft-edit"
+            rows={3}
+            value={value}
+            maxLength={4096}
+            onChange={(e) => setValue(e.target.value)}
+            className="min-h-[64px] resize-y rounded-[10px] border border-line bg-panel px-3 py-2 text-[13.5px] text-text outline-none focus-visible:border-ai focus-visible:ring-2 focus-visible:ring-ai/25"
+          />
+        </>
+      ) : (
+        <p className="whitespace-pre-wrap break-words text-[13.5px] leading-relaxed">
+          {draft.text}
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          variant="ai"
+          disabled={disabled || busy || (editing && !value.trim())}
+          onClick={() => void run(() => onSend(editing ? value.trim() : undefined))}
+        >
+          Отправить
+        </Button>
+        {!editing && (
+          <Button variant="default" disabled={busy} onClick={() => setEditing(true)}>
+            Изменить
+          </Button>
+        )}
+        <Button variant="ghost" disabled={busy} onClick={() => void run(onReject)}>
+          Отклонить
+        </Button>
+        {error && (
+          <span role="alert" className="text-[12px] text-bad">
+            {error}
+          </span>
+        )}
+      </div>
+    </section>
+  );
+}
+
 export function ChatPanel({
   detail,
   messages,
@@ -106,6 +196,8 @@ export function ChatPanel({
   loading,
   onBack,
   onSend,
+  onSendDraft,
+  onRejectDraft,
   onMode,
   onClose,
   onOlder,
@@ -116,6 +208,8 @@ export function ChatPanel({
   loading: boolean;
   onBack: () => void;
   onSend: (text: string) => Promise<string | null>;
+  onSendDraft: (text?: string) => Promise<string | null>;
+  onRejectDraft: () => Promise<string | null>;
   onMode: (mode: ConversationMode) => void;
   onClose: () => void;
   onOlder: () => void;
@@ -124,7 +218,9 @@ export function ChatPanel({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const listRef = useRef<HTMLOListElement>(null);
-  const lastId = messages.at(-1)?.id;
+  const sent = messages.filter((m) => !m.isDraft);
+  const draft = messages.filter((m) => m.isDraft).at(-1) ?? null;
+  const lastId = sent.at(-1)?.id;
 
   useEffect(() => {
     const el = listRef.current;
@@ -225,10 +321,24 @@ export function ChatPanel({
         </div>
       </header>
 
-      {detail.mode !== 'human' && !closed && (
+      {detail.handoff && !closed && (
+        <p
+          role="status"
+          className="border-b border-line bg-op-soft px-4 py-2 text-[12.5px] text-op-ink"
+        >
+          <span className="font-semibold">AI передал диалог:</span>{' '}
+          {HANDOFF_REASON_LABELS[detail.handoff.reason]}
+          {detail.handoff.details ? `. ${detail.handoff.details}` : ''}
+        </p>
+      )}
+      {!detail.handoff && detail.mode === 'ai' && !closed && (
         <p className="border-b border-line bg-ai-soft px-4 py-2 text-[12.5px] text-ai-ink">
-          AI-ответы подключаются на следующем этапе. Пока отвечайте сами: ответ оператора переключит
-          диалог в режим «Оператор».
+          AI отвечает клиенту сам. Если вы напишете, диалог перейдёт к вам.
+        </p>
+      )}
+      {!detail.handoff && detail.mode === 'ai_draft' && !closed && (
+        <p className="border-b border-line bg-ai-soft px-4 py-2 text-[12.5px] text-ai-ink">
+          AI готовит черновики, клиент получает только то, что вы отправите.
         </p>
       )}
       {detail.replyWindowClosesAt && detail.canReply && (
@@ -263,10 +373,19 @@ export function ChatPanel({
             </button>
           </li>
         )}
-        {messages.map((m) => (
+        {sent.map((m) => (
           <Bubble key={m.id} message={m} name={name} />
         ))}
       </ol>
+
+      {draft && !closed && (
+        <DraftCard
+          draft={draft}
+          disabled={Boolean(blockedReason)}
+          onSend={onSendDraft}
+          onReject={onRejectDraft}
+        />
+      )}
 
       <form onSubmit={submit} className="border-t border-line p-3">
         <label htmlFor="reply" className="sr-only">
@@ -291,7 +410,12 @@ export function ChatPanel({
               className={cn('text-[12px]', error ? 'text-bad' : 'text-muted')}
               role={error ? 'alert' : undefined}
             >
-              {error ?? (blockedReason ? '' : 'Ответ уйдёт клиенту от имени компании')}
+              {error ??
+                (blockedReason
+                  ? ''
+                  : detail.mode === 'ai'
+                    ? 'Ваш ответ переключит диалог на вас'
+                    : 'Ответ уйдёт клиенту от имени компании')}
             </span>
             <Button
               type="submit"

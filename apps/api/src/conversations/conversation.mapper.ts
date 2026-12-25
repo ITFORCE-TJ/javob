@@ -25,6 +25,12 @@ export const conversationInclude = {
     take: 1,
     select: { text: true, direction: true, senderType: true, attachments: true },
   },
+  handoffs: {
+    where: { resolvedAt: null },
+    orderBy: { createdAt: 'desc' },
+    take: 1,
+    select: { id: true, reason: true, details: true, createdAt: true },
+  },
 } satisfies Prisma.ConversationInclude;
 
 export type ConversationWithInclude = Prisma.ConversationGetPayload<{
@@ -71,6 +77,14 @@ export function toDetail(c: ConversationWithInclude, now = new Date()): Conversa
     lastCustomerMsgAt: iso(c.lastCustomerMsgAt),
     canReply: window.canReply,
     replyWindowClosesAt: iso(window.closesAt),
+    handoff: c.handoffs[0]
+      ? {
+          id: c.handoffs[0].id,
+          reason: c.handoffs[0].reason,
+          details: c.handoffs[0].details,
+          createdAt: c.handoffs[0].createdAt.toISOString(),
+        }
+      : null,
   };
 }
 

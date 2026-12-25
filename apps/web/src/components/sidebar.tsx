@@ -23,8 +23,8 @@ const sections: { title: string; items: NavItem[] }[] = [
     title: 'Настройка',
     items: [
       { href: '/channels', label: 'Каналы', icon: icons.channels, ready: true },
-      { href: '/ai', label: 'AI и шаблоны', icon: icons.ai, ready: false },
-      { href: '/knowledge', label: 'База знаний', icon: icons.knowledge, ready: false },
+      { href: '/ai', label: 'AI и шаблоны', icon: icons.ai, ready: true },
+      { href: '/knowledge', label: 'База знаний', icon: icons.knowledge, ready: true },
       { href: '/team', label: 'Команда', icon: icons.team, ready: false },
     ],
   },

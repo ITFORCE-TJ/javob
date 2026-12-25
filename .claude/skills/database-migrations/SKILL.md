@@ -42,7 +42,8 @@ Put it at the end of the migration file under a comment. Existing ones (init mig
 
 - `CREATE EXTENSION IF NOT EXISTS vector;` (first line of init)
 - `conversations_channel_chat_open_key`: unique `(channel_id, external_chat_id) WHERE status <> 'closed'`
-- `kb_chunks_embedding_hnsw_idx`: `USING hnsw (embedding vector_cosine_ops)`
+- `kb_chunks_embedding_hnsw_idx`: `USING hnsw (embedding vector_cosine_ops)` (recreated in
+  `*_ai_layer` when the column became `vector(1024)` for Voyage voyage-4)
 
 ### Known drift (important)
 

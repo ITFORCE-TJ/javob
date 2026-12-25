@@ -1,4 +1,7 @@
 import { Module } from '@nestjs/common';
+import { AiProvidersModule } from '../ai/ai-providers.module';
+import { AiReplyService } from '../ai/ai-reply.service';
+import { KnowledgeService } from '../knowledge/knowledge.service';
 import { ChannelsCoreModule } from '../channels/channels-core.module';
 import { ConfigModule } from '../config/config.module';
 import { CryptoModule } from '../crypto/crypto.module';
@@ -22,7 +25,8 @@ import { MaintenanceService } from './maintenance.service';
     RealtimePublisherModule,
     ChannelsCoreModule,
     WebhookEventsModule,
+    AiProvidersModule,
   ],
-  providers: [IngestService, OutboundService, MaintenanceService],
+  providers: [IngestService, OutboundService, MaintenanceService, AiReplyService, KnowledgeService],
 })
 export class WorkerModule {}

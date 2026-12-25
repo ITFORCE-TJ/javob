@@ -16,6 +16,8 @@ export const ERROR_CODES = [
   'CHANNEL_API_ERROR',
   'NOT_CONFIGURED',
   'PLAN_LIMIT',
+  'UNSUPPORTED_FILE',
+  'URL_NOT_ALLOWED',
   'INTERNAL',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];

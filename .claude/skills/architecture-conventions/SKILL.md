@@ -41,7 +41,10 @@ Done in week 2: `channels` (+ `channels/adapters/telegram`, `ChannelsCoreModule`
 worker), `webhooks` (+ `WebhookEventsModule`), `ingest`, `outbound`, `conversations` (also serves
 messages), `queues` (BullMQ producers), `realtime` (publisher via Redis pub/sub + Socket.IO
 gateway at `/ws`, single-use tickets), `worker/` (WorkerModule, processors, maintenance).
-Planned: `templates`, `knowledge`, `ai`, `analytics`.
+Done in week 3: `ai` (`AiProvidersModule` global: LLM + embeddings clients; `decide.ts` pure
+decision; `AiReplyService` worker step; settings and runs API), `knowledge` (documents, extraction,
+chunking, kb-index, vector search), `templates` (CRUD + keyword matching).
+Planned: `analytics`.
 
 ## Multi-tenancy (non-negotiable)
 

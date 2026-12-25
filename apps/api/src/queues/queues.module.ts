@@ -16,6 +16,31 @@ export interface OutboundJob {
   retryLater?: number;
 }
 
+export interface AiReplyJob {
+  tenantId: string;
+  conversationId: string;
+}
+
+export interface KbIndexJob {
+  tenantId: string;
+  documentId: string;
+}
+
+/** One retry after an error or an unusable answer; the processor then hands over. */
+export const AI_REPLY_JOB_OPTIONS: JobsOptions = {
+  attempts: 2,
+  backoff: { type: 'fixed', delay: 2_000 },
+  removeOnComplete: { age: 24 * 3600, count: 10_000 },
+  removeOnFail: { age: 7 * 24 * 3600 },
+};
+
+export const KB_INDEX_JOB_OPTIONS: JobsOptions = {
+  attempts: 3,
+  backoff: { type: 'exponential', delay: 10_000 },
+  removeOnComplete: { age: 24 * 3600, count: 1_000 },
+  removeOnFail: { age: 7 * 24 * 3600 },
+};
+
 export const INGEST_JOB_OPTIONS: JobsOptions = {
   attempts: 5,
   backoff: { type: 'exponential', delay: 2_000 },
@@ -41,12 +66,45 @@ export class QueueService implements OnModuleDestroy {
   readonly ingest: Queue<IngestJob>;
   readonly outbound: Queue<OutboundJob>;
   readonly maintenance: Queue;
+  readonly aiReply: Queue<AiReplyJob>;
+  readonly kbIndex: Queue<KbIndexJob>;
 
   constructor(@Inject(ENV) env: Pick<Env, 'REDIS_URL'>) {
     this.connection = new Redis(env.REDIS_URL, { maxRetriesPerRequest: null });
     this.ingest = new Queue<IngestJob>(QUEUES.ingest, { connection: this.connection });
     this.outbound = new Queue<OutboundJob>(QUEUES.outbound, { connection: this.connection });
     this.maintenance = new Queue(QUEUES.maintenance, { connection: this.connection });
+    this.aiReply = new Queue<AiReplyJob>(QUEUES.aiReply, { connection: this.connection });
+    this.kbIndex = new Queue<KbIndexJob>(QUEUES.kbIndex, { connection: this.connection });
+  }
+
+  /**
+   * AI answer for a conversation after `delayMs`. Debounced per conversation: another customer
+   * message while the job waits moves it later (one answer to a burst); one that arrives while
+   * the AI is working queues exactly one follow-up job.
+   */
+  async enqueueAiReply(tenantId: string, conversationId: string, delayMs: number): Promise<void> {
+    await this.aiReply.add(
+      'reply',
+      { tenantId, conversationId },
+      {
+        ...AI_REPLY_JOB_OPTIONS,
+        delay: delayMs,
+        deduplication: { id: `ai:${conversationId}`, keepLastIfActive: true, reschedule: true },
+      },
+    );
+  }
+
+  /** (Re)index a knowledge document; one job per document at a time. */
+  async enqueueKbIndex(tenantId: string, documentId: string): Promise<void> {
+    await this.kbIndex.add(
+      'index',
+      { tenantId, documentId },
+      {
+        ...KB_INDEX_JOB_OPTIONS,
+        deduplication: { id: `kb:${documentId}`, keepLastIfActive: true },
+      },
+    );
   }
 
   async enqueueIngest(eventId: string): Promise<void> {
@@ -66,6 +124,8 @@ export class QueueService implements OnModuleDestroy {
       this.ingest.close(),
       this.outbound.close(),
       this.maintenance.close(),
+      this.aiReply.close(),
+      this.kbIndex.close(),
     ]);
     await this.connection.quit().catch(() => this.connection.disconnect());
   }

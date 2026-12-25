@@ -4,9 +4,17 @@ import { DelayedError, type Job, Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 import { ENV } from '../config/config.module';
 import { type Env } from '../config/env';
+import { AiReplyService, AiRetryError } from '../ai/ai-reply.service';
 import { IngestService } from '../ingest/ingest.service';
+import { KnowledgeService } from '../knowledge/knowledge.service';
 import { OutboundService } from '../outbound/outbound.service';
-import { type IngestJob, type OutboundJob, QueueService } from '../queues/queues.module';
+import {
+  type AiReplyJob,
+  type IngestJob,
+  type KbIndexJob,
+  type OutboundJob,
+  QueueService,
+} from '../queues/queues.module';
 import { MaintenanceService } from './maintenance.service';
 
 export interface RunningWorkers {
@@ -28,6 +36,8 @@ export async function startWorkers(
   const logger = new Logger('Worker');
   const ingest = app.get(IngestService);
   const outbound = app.get(OutboundService);
+  const aiReply = app.get(AiReplyService);
+  const knowledge = app.get(KnowledgeService);
   const connections: Redis[] = [];
   const connection = () => {
     const c = new Redis(env.REDIS_URL, { maxRetriesPerRequest: null });
@@ -64,6 +74,49 @@ export async function startWorkers(
         }
       },
       { connection: connection(), concurrency: 10 },
+    ),
+    new Worker<AiReplyJob>(
+      QUEUES.aiReply,
+      async (job: Job<AiReplyJob>) => {
+        const { tenantId, conversationId } = job.data;
+        try {
+          await aiReply.process(tenantId, conversationId);
+        } catch (error) {
+          const lastAttempt = job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
+          if (lastAttempt) {
+            // Never leave the customer without an answer: a person takes over.
+            const message = error instanceof Error ? error.message : String(error);
+            await aiReply
+              .handOffAfterError(tenantId, conversationId, message)
+              .catch((e: unknown) =>
+                logger.error(`AI handoff failed for ${conversationId}: ${String(e)}`),
+              );
+            if (error instanceof AiRetryError) return;
+          }
+          throw error;
+        }
+      },
+      { connection: connection(), concurrency: 10 },
+    ),
+    new Worker<KbIndexJob>(
+      QUEUES.kbIndex,
+      async (job: Job<KbIndexJob>) => {
+        const { tenantId, documentId } = job.data;
+        try {
+          await knowledge.index(tenantId, documentId);
+        } catch (error) {
+          const lastAttempt = job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
+          if (lastAttempt) {
+            await knowledge.markFailed(
+              tenantId,
+              documentId,
+              'Не удалось обработать документ. Попробуйте «Обновить» позже.',
+            );
+          }
+          throw error;
+        }
+      },
+      { connection: connection(), concurrency: 2 },
     ),
   ];
 

@@ -5,6 +5,7 @@ import {
   type ConversationMode,
   type ConversationStatus,
   type DeliveryStatus,
+  type HandoffReason,
   type MessageDirection,
   type SenderType,
 } from './enums.js';
@@ -68,6 +69,21 @@ export interface ConversationDetail extends ConversationListItem {
   canReply: boolean;
   /** When the reply window closes (null = no window on this channel). */
   replyWindowClosesAt: string | null;
+  /** The open handoff (AI passed the conversation to an operator), for the inbox banner. */
+  handoff: HandoffInfo | null;
+}
+
+export interface HandoffInfo {
+  id: string;
+  reason: HandoffReason;
+  /** Short explanation for the operator (the model's reason or the matched keyword). */
+  details: string | null;
+  createdAt: string;
+}
+
+/** Payload of the `handoff.created` WebSocket event. */
+export interface HandoffCreatedEvent extends HandoffInfo {
+  conversationId: string;
 }
 
 export interface MessageItem {
