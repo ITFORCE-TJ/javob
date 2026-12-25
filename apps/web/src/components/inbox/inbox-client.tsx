@@ -6,6 +6,7 @@ import {
   type ConversationListItem,
   type ConversationMode,
   type ConversationPage,
+  type HandoffCreatedEvent,
   type MessageItem,
   type MessagePage,
 } from '@javob/shared';
@@ -15,6 +16,8 @@ import {
   fetchConversations,
   fetchOlderMessages,
   markConversationRead,
+  rejectDraft,
+  sendDraft,
   sendReply,
   updateConversation,
 } from '@/app/(app)/inbox/actions';
@@ -118,7 +121,10 @@ export function InboxClient({ initial, myUserId }: { initial: InboxInitial; myUs
           : rest;
       });
       if (item.id === selectedRef.current) {
-        setDetail((d) => (d ? { ...d, ...item } : d));
+        // Back with the AI means the handoff was resolved.
+        setDetail((d) =>
+          d ? { ...d, ...item, handoff: item.mode === 'human' ? d.handoff : null } : d,
+        );
       }
     },
     [myUserId],
@@ -137,10 +143,35 @@ export function InboxClient({ initial, myUserId }: { initial: InboxInitial; myUs
     [markRead],
   );
 
+  const onDraft = useCallback((message: MessageItem) => {
+    if (message.conversationId !== selectedRef.current) return;
+    // One draft at a time: a new one replaces the old.
+    setMessages((list) =>
+      upsertMessage(
+        list.filter((m) => !m.isDraft || m.id === message.id),
+        message,
+      ),
+    );
+  }, []);
+
+  const onDraftRemoved = useCallback((event: { conversationId: string; messageId: string }) => {
+    if (event.conversationId !== selectedRef.current) return;
+    setMessages((list) => list.filter((m) => !(m.isDraft && m.id === event.messageId)));
+  }, []);
+
+  const onHandoff = useCallback((event: HandoffCreatedEvent) => {
+    if (event.conversationId !== selectedRef.current) return;
+    const { conversationId: _c, ...handoff } = event;
+    setDetail((d) => (d ? { ...d, mode: 'human', handoff } : d));
+  }, []);
+
   const { connected } = useRealtime({
     'conversation.updated': onConversationUpdated as (data: never) => void,
     'message.created': onMessage as (data: never) => void,
     'message.status': onMessage as (data: never) => void,
+    'ai.draft': onDraft as (data: never) => void,
+    'ai.draft.removed': onDraftRemoved as (data: never) => void,
+    'handoff.created': onHandoff as (data: never) => void,
     onConnect: () => {
       void reloadList(filterRef.current);
       if (selectedRef.current) void open(selectedRef.current);
@@ -186,6 +217,29 @@ export function InboxClient({ initial, myUserId }: { initial: InboxInitial; myUs
       return 'Не удалось отправить. Попробуйте ещё раз.';
     }
     setMessages((list) => upsertMessage(list, result.data));
+    return null;
+  }
+
+  function sendErrorMessage(code: string): string {
+    if (code === 'WINDOW_CLOSED') return 'Прошло больше 24 часов: канал не позволяет ответить';
+    if (code === 'CHANNEL_DISCONNECTED') return 'Канал отключён: подключите его снова';
+    if (code === 'NOT_FOUND') return 'Черновик уже отправлен или удалён';
+    return 'Не удалось отправить. Попробуйте ещё раз.';
+  }
+
+  async function sendDraftNow(text?: string): Promise<string | null> {
+    if (!detail) return null;
+    const result = await sendDraft(detail.id, text);
+    if (!result.ok) return sendErrorMessage(result.error.code);
+    setMessages((list) => upsertMessage(list, result.data));
+    return null;
+  }
+
+  async function rejectDraftNow(): Promise<string | null> {
+    if (!detail) return null;
+    const result = await rejectDraft(detail.id);
+    if (!result.ok && result.error.code !== 'NOT_FOUND') return 'Не удалось отклонить черновик';
+    setMessages((list) => list.filter((m) => !m.isDraft));
     return null;
   }
 
@@ -243,6 +297,8 @@ export function InboxClient({ initial, myUserId }: { initial: InboxInitial; myUs
               syncUrl(filter, null);
             }}
             onSend={send}
+            onSendDraft={sendDraftNow}
+            onRejectDraft={rejectDraftNow}
             onMode={(mode: ConversationMode) => void patch({ mode })}
             onClose={() => void patch({ status: 'closed' })}
             onOlder={() => void loadOlder()}

@@ -3,6 +3,7 @@ import {
   type ConversationFilter,
   type ConversationListItem,
   type ConversationMode,
+  type HandoffReason,
 } from '@javob/shared';
 
 export const CHANNEL_COLORS: Record<ChannelType, string> = {
@@ -107,3 +108,13 @@ const SEND_ERRORS: Record<string, string> = {
 export function sendErrorText(code: string | null): string {
   return code ? (SEND_ERRORS[code] ?? 'не удалось отправить') : 'не удалось отправить';
 }
+
+/** Why the AI passed the conversation to a person, for the inbox banner. */
+export const HANDOFF_REASON_LABELS: Record<HandoffReason, string> = {
+  keyword: 'клиент попросил оператора',
+  low_confidence: 'AI не уверен в ответе',
+  no_knowledge: 'в базе знаний нет ответа',
+  failures: 'AI не смог ответить два раза подряд',
+  request: 'запрос клиента',
+  error: 'ошибка AI',
+};

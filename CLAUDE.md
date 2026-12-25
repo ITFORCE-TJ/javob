@@ -26,6 +26,7 @@ pnpm dev                            # api :4000, web :3000
 pnpm --filter @javob/api dev:worker # worker
 pnpm lint && pnpm typecheck && pnpm test && pnpm build
 pnpm --filter @javob/api test:e2e   # needs postgres + redis
+pnpm --filter @javob/api ai:eval    # AI quality on apps/api/eval (real APIs if keys are set)
 ```
 
 ## Rules that matter most
@@ -36,7 +37,10 @@ pnpm --filter @javob/api test:e2e   # needs postgres + redis
 - Webhook handlers only verify, store in `webhook_events`, enqueue and return 200. Before the tenant
   is known, use `WebhookEventsRepository` (SECURITY DEFINER functions), never raw table access.
 - Channel secrets are stored encrypted, never logged or returned.
-- Prices, terms and addresses in AI replies come only from templates.
+- Prices, terms and addresses in AI replies come only from templates or the knowledge base; the price
+  guard in `ai/decide.ts` hands off any reply with a number not found there.
+- AI providers come from `AiProviders` (`AI_PROVIDER` anthropic|fake|off, `EMBEDDINGS_PROVIDER`
+  voyage|fake|off). Tests use fake; never call paid APIs from tests or CI.
 - New env var -> `apps/api/src/config/env.ts` + `.env.example`.
 - Migrations: `prisma migrate dev --create-only`, then remove the generated
   `DROP INDEX "kb_chunks_embedding_hnsw_idx"` before applying.
@@ -54,5 +58,6 @@ pnpm --filter @javob/api test:e2e   # needs postgres + redis
 ## Roadmap
 
 Week 1 base (auth, tenants, RLS, crypto, app shell, Docker/staging config) -> 2 pipeline + Telegram +
-Inbox (done: webhooks, ingest/outbound workers, Telegram bot and Business, Socket.IO /ws) -> 3 AI layer ->
+Inbox (done: webhooks, ingest/outbound workers, Telegram bot and Business, Socket.IO /ws) -> 3 AI layer
+(done: knowledge base, templates, ai-reply worker with Claude + Voyage, drafts, handoff, eval set) ->
 4 Meta channels -> 5 polish (assignment, analytics, ops) -> 6 pilot. Details in README.md.

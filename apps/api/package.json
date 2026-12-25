@@ -20,7 +20,8 @@
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
     "db:studio": "prisma studio",
-    "telegram:shared-webhook": "nest build && node dist/scripts/telegram-shared-webhook.js"
+    "telegram:shared-webhook": "nest build && node dist/scripts/telegram-shared-webhook.js",
+    "ai:eval": "nest build && node dist/scripts/ai-eval.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",

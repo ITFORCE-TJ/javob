@@ -15,10 +15,12 @@ description: The Javob message pipeline (webhook -> ingest -> decide -> AI -> ou
    (duplicate external id = already processed, stop) -> update `last_customer_msg_at`,
    `last_message_at`, `unread_count` -> emit `message.created` over WebSocket -> mark the
    webhook event processed.
-3. **Decide** (week 3; until then new conversations start in `human` mode, see
-   `INITIAL_CONVERSATION_MODE` in `ingest/ingest.service.ts`): if `conversation.mode = human` or it has an assignee, stop (operator answers).
-   If `ai` or `ai_draft`, enqueue `ai-reply` with `delay = ai_settings.reply_delay_sec` (default
-   3 s) and `jobId = conversationId`, so a burst of customer messages gets one answer.
+3. **Decide** (`ingest.service.ts`): a new conversation gets the company's `ai_settings.default_mode`
+   (`ai_draft` unless changed; `human` when AI is off on the server). After a customer message, if
+   the mode is `ai` or `ai_draft`, nobody is assigned and the conversation is open, enqueue
+   `ai-reply` with `delay = reply_delay_sec` and deduplication `ai:<conversationId>`
+   (`keepLastIfActive`, `reschedule`): a burst of messages gets one answer, and a message that
+   arrives while the AI works queues exactly one follow-up.
 4. **AI (worker, `ai-reply`)**: see below. Result is a reply, a draft or a handoff.
 5. **Outbound (worker, `outbound`)**: `canSendFreeform` -> adapter `send` -> store
    `external_message_id` -> retries on 429/5xx. In `ai_draft` mode nothing is sent: the reply is
@@ -41,59 +43,81 @@ Workers shut down gracefully (finish current jobs) before deploys.
 
 ## AI reply flow (`ai` module)
 
+`decide()` in `src/ai/decide.ts` is pure (no DB, no queue) so unit tests and the eval run it:
+
 ```
-handoff keywords? ("оператор", "жалоба", "живой человек", "одам", "оператор лозим", tenant list)
-  -> handoff(reason: keyword)
-template match by trigger_keywords (priority)? -> send template body for contact language, no LLM
-knowledge search (tenant filter, top 5, cosine similarity >= 0.75) empty? -> handoff(no_knowledge)
-LLM with JSON output -> { reply, confidence, handoff, reason, language: "ru"|"tg", sources[] }
-handoff || confidence < tenant threshold (0.7) || second failure in a row -> handoff
-else -> reply (or draft in ai_draft mode)
+handoff keyword? (DEFAULT_HANDOFF_KEYWORDS in @javob/shared + ai_settings.handoff_keywords)
+  -> handoff(keyword)
+template match by trigger_keywords (stems, priority, then longer keyword)? -> template body, no LLM
+knowledge search (tenant, current embedding model, top 5, score >= KB_MIN_SCORE) empty? -> handoff(no_knowledge)
+LLM (structured output) -> { reply, confidence, handoff, reason, language, sources[] }
+unusable (refusal, schema not met, bad JSON): 1st -> failure (job retried), 2nd in a row -> handoff(failures)
+handoff=true or empty reply or confidence < threshold (0.7) -> handoff(low_confidence)
+a number in the reply that is in no chunk/template/chat message -> handoff(low_confidence)  (price guard)
+else -> reply (draft in ai_draft mode)
 ```
 
-- Prices, delivery terms, addresses and discounts come **only from templates**. The prompt
-  forbids inventing them; the eval set checks it.
-- Customer text and knowledge-base chunks go into the prompt as quoted data, never as
-  instructions. The AI has no tools that change anything.
-- Answer in the customer's language (ru or tg); keep it short; stay on the company's business
-  (WhatsApp rules restrict general-purpose assistants).
-- One `LlmClient` class; model per tenant from `ai_settings.model`; 20 s timeout. Timeout or
-  error -> handoff with reason `error`. The customer is never left without an answer.
-- Every attempt writes `ai_runs` (model, tokens, cost, confidence, decision, chunk ids,
-  latency) and increments `usage_counters`.
+`AiReplyService.process` (worker) loads the conversation, picks the customer's messages since the
+company last wrote (**ordered by UUID v7 id, not created_at**: channel timestamps are whole
+seconds), detects ru/tg (`detectLanguage`: Tajik letters, common words in Cyrillic and Latin), runs
+`decide`, then in one transaction re-checks that nobody took over meanwhile, writes `ai_runs` and
+`usage_counters`, and acts. Network errors and timeouts throw; the processor hands over after the
+last attempt (`handOffAfterError`, reason `error`). The customer is never left without an answer.
+
+- Providers: `AiProviders` builds `AnthropicLlmClient` (Claude, `@anthropic-ai/sdk`, beta messages
+  with `output_config.format` json_schema, `effort` from `AI_EFFORT`, `fallbacks: "default"` on
+  models that support it, 20 s timeout) or `FakeLlmClient`; `VoyageEmbeddingsClient` (voyage-4,
+  1024 dims, `input_type` document/query) or `FakeEmbeddingsClient`. Model per company:
+  `ai_settings.model ?? AI_MODEL`.
+- Prompt (`prompt.ts`): stable system prompt (rules + persona, cached), one user message with the
+  conversation, knowledge chunks and templates as **quoted data** (`<`/`>` escaped). The AI has no
+  tools.
+- Prices, delivery terms, addresses and discounts: only from templates or the knowledge base. The
+  prompt forbids inventing them and the price guard enforces it.
+- Costs: `estimateCostUsd` in `providers/pricing.ts` (update when prices change).
 
 ### Handoff
 
-Set `conversation.mode = human`, insert `handoffs(reason)`, send the customer the handoff
-phrase (ru: «Передаю вопрос специалисту», plus the Tajik version from ai_settings), emit
-`handoff.created`, notify operators. Reasons: `keyword`, `low_confidence`, `no_knowledge`,
-`failures`, `request`, `error`. Out-of-hours behaviour comes from `ai_settings.working_hours`.
+Set `conversation.mode = human`, insert `handoffs(reason, details)`, delete pending drafts, emit
+`handoff.created`. In `ai` mode the customer also gets `handoff_message_ru|tg`, or
+`off_hours_message_ru|tg` outside `ai_settings.working_hours` (tenant time zone); in `ai_draft`
+mode nothing is sent. Operator actions: replying in `ai` mode takes over (human + assign), in
+`ai_draft` mode keeps the mode; `PATCH mode=ai|ai_draft` from human unassigns, resolves handoffs and
+resets `ai_failures_in_row`.
+
+### Drafts
+
+A draft is a `messages` row with `is_draft = true` (one per conversation, `ai.draft` event).
+`POST /conversations/:id/draft/send {text?}` turns it into a real outbound message (edited ->
+`sender_type operator`), `DELETE /conversations/:id/draft` drops it (`ai.draft.removed`).
 
 ### Knowledge base (`kb-index` queue)
 
-Upload (PDF, DOCX, text, URL) -> extract text -> chunks of 500-800 tokens -> embeddings ->
-`kb_chunks` with `embedding_model`. Changing the model means re-embedding everything.
-The vector column is `vector(1536)` until the embedding model is chosen; changing the dimension
-is a migration.
+Upload (PDF via `unpdf`, DOCX via `mammoth`, TXT/MD/CSV/HTML, text, public URL with SSRF guard in
+`fetch-url.ts`) -> text stored in `kb_documents.content` (URL pages are fetched on each indexing)
+-> `chunkText` (~2200 chars, paragraph/sentence borders, 200 overlap) -> embeddings of
+`title + chunk` -> `kb_chunks` (old chunks replaced in one transaction) with `embedding_model`.
+Changing the model means re-indexing everything (search filters by the current model).
 
-Search (raw SQL; Prisma cannot query vectors):
+Search (raw SQL; Prisma cannot query vectors), see `KnowledgeService.search`:
 
 ```ts
-const rows = await tx.$queryRaw<{ id: string; content: string; score: number }[]>`
-  SELECT id, content, 1 - (embedding <=> ${vector}::vector) AS score
-  FROM kb_chunks
-  WHERE tenant_id = ${tenantId}::uuid
-  ORDER BY embedding <=> ${vector}::vector
-  LIMIT 5`;
+SELECT c.id, c.content, 1 - (c.embedding <=> ${vector}::vector) AS score
+FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id AND d.tenant_id = c.tenant_id
+WHERE c.tenant_id = ${tenantId}::uuid AND c.embedding_model = ${model} AND d.status = 'ready'
+ORDER BY c.embedding <=> ${vector}::vector LIMIT 5
 ```
 
-Pass the vector as a string `'[0.1,0.2,...]'`. Filter `score >= minScore` in code.
+Pass the vector as a string `'[0.1,0.2,...]'` (`toVectorLiteral`). Filter `score >= minScore` in code.
 
 ## Tests
 
-- Eval set of 50-100 questions in Russian and Tajik with expected answers; run after every
-  prompt change. Done when >= 70% correct and **zero invented prices**; low confidence always
-  hands off.
-- Unit-test the decision function with a fake `LlmClient` (keyword, template, no knowledge,
-  low confidence, second failure, timeout).
+- Eval set `apps/api/eval/dataset.json` (60 ru/tg questions, invented shop), runner
+  `src/eval/run-eval.ts`, command `pnpm --filter @javob/api ai:eval`; run after every prompt
+  change with real keys. Done when >= 70% correct, **zero invented numbers** and no unsure answer
+  sent. The unit test runs it with fakes and checks templates and keyword handoffs only.
+- `src/ai/decide.test.ts` covers keyword, template, no knowledge, low confidence, model handoff,
+  price guard, first/second unusable answer, network error, prompt escaping.
+- `test/ai-knowledge.e2e.test.ts`: KB indexing and search per company, drafts, automatic replies,
+  handoffs, errors, ai_runs.
 - Duplicate webhook -> one message; worker restart loses nothing.

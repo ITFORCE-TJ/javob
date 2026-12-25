@@ -84,3 +84,23 @@ export async function markConversationRead(
     }),
   );
 }
+
+/** Sends the AI draft as written, or with the operator's edit. */
+export async function sendDraft(
+  conversationId: string,
+  text?: string,
+): Promise<ActionResult<MessageItem>> {
+  return toResult(() =>
+    serverApi<MessageItem>(`/conversations/${id(conversationId)}/draft/send`, {
+      method: 'POST',
+      body: JSON.stringify(text === undefined ? {} : { text }),
+    }),
+  );
+}
+
+export async function rejectDraft(conversationId: string): Promise<ActionResult<null>> {
+  return toResult(async () => {
+    await serverApi<void>(`/conversations/${id(conversationId)}/draft`, { method: 'DELETE' });
+    return null;
+  });
+}

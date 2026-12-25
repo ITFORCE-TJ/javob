@@ -128,26 +128,28 @@ export class AiReplyService {
     });
     if (channel?.status !== 'active') return null;
 
-    const [tenant, contact, settings, templates, recent] = await Promise.all([
-      tx.tenant.findUniqueOrThrow({
-        where: { id: tenantId },
-        select: { name: true, timezone: true, defaultLanguage: true },
-      }),
-      tx.contact.findFirst({
-        where: { id: conversation.contactId, tenantId },
-        select: { language: true },
-      }),
-      loadAiSettings(tx, tenantId),
-      tx.template.findMany({ where: { tenantId, isActive: true }, take: 200 }),
-      // Insertion order (UUID v7 ids), not created_at: channels give whole-second timestamps,
-      // so a customer message can carry an earlier time than a reply we stored just before it.
-      tx.message.findMany({
-        where: { tenantId, conversationId, isDraft: false },
-        orderBy: { id: 'desc' },
-        take: 40,
-        select: { id: true, direction: true, text: true },
-      }),
-    ]);
+    // One transaction = one connection: queries run one after another.
+    const tenant = await tx.tenant.findUniqueOrThrow({
+      where: { id: tenantId },
+      select: { name: true, timezone: true, defaultLanguage: true },
+    });
+    const contact = await tx.contact.findFirst({
+      where: { id: conversation.contactId, tenantId },
+      select: { language: true },
+    });
+    const settings = await loadAiSettings(tx, tenantId);
+    const templates = await tx.template.findMany({
+      where: { tenantId, isActive: true },
+      take: 200,
+    });
+    // Insertion order (UUID v7 ids), not created_at: channels give whole-second timestamps,
+    // so a customer message can carry an earlier time than a reply we stored just before it.
+    const recent = await tx.message.findMany({
+      where: { tenantId, conversationId, isDraft: false },
+      orderBy: { id: 'desc' },
+      take: 40,
+      select: { id: true, direction: true, text: true },
+    });
 
     // The customer's messages since the company last wrote: answered together.
     const latest: { id: string; text: string }[] = [];
