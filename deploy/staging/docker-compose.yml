@@ -147,6 +147,9 @@ services:
     environment:
       API_INTERNAL_URL: http://api:4000
       APP_VERSION: ${APP_VERSION:-staging}
+      # Public /privacy and /data-deletion pages (their URLs go into the Meta app).
+      LEGAL_ENTITY_NAME: ${LEGAL_ENTITY_NAME:-}
+      LEGAL_CONTACT_EMAIL: ${LEGAL_CONTACT_EMAIL:-}
     depends_on:
       api:
         condition: service_healthy

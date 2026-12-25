@@ -13,7 +13,7 @@ import {
  * Plan ids stored in `tenants.plan`. The limits below are starting values: the owner sets the
  * final prices and limits (open question in the functional spec). Change them here only.
  */
-export const PLAN_IDS = ['trial', 'start', 'business', 'pro'] as const;
+export const PLAN_IDS = ['trial', 'start', 'business', 'pro', 'pilot'] as const;
 export type PlanId = (typeof PLAN_IDS)[number];
 
 export interface PlanLimits {
@@ -30,6 +30,8 @@ export const PLANS: Record<PlanId, { name: string; limits: PlanLimits }> = {
   start: { name: 'Старт', limits: { users: 3, channels: 2, aiRepliesPerMonth: 1_000 } },
   business: { name: 'Бизнес', limits: { users: 10, channels: 4, aiRepliesPerMonth: 5_000 } },
   pro: { name: 'Про', limits: { users: 30, channels: 10, aiRepliesPerMonth: 20_000 } },
+  /** Free pilot companies (week 6): set by `pilot:onboard`, never chosen in the app. */
+  pilot: { name: 'Пилот', limits: { users: 10, channels: 4, aiRepliesPerMonth: 5_000 } },
 };
 
 /** Unknown plan ids (typos, old values) fall back to the trial limits. */

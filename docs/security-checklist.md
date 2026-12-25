@@ -1,6 +1,6 @@
 # Security checklist before the pilot
 
-From the stages doc ("Чек-лист безопасности перед пилотом"). Status as of week 5 (Dec 25, 2026).
+From the stages doc ("Чек-лист безопасности перед пилотом"). Status as of week 6 preparation (Dec 25, 2026).
 "Code" items are checked by tests in CI; "Server" items are done when staging/production is set
 up; "Owner" items need accounts or decisions outside the repo.
 
@@ -16,8 +16,8 @@ up; "Owner" items need accounts or decisions outside the repo.
 | 8   | API rate limit per user and a daily AI spending limit per company                                                                                          | Code: done (week 5)                                       | `auth/api-rate-limit.guard.ts` (`API_RATE_LIMIT_PER_MIN`), `AI_DAILY_BUDGET_USD` in `ai/ai-reply.service.ts`                                                 |
 | 9   | Files: MIME and size checks, private bucket, short signed links                                                                                            | Partly                                                    | Knowledge uploads check type and size. Customer photos/files are not downloaded yet; when they are, store them in the private MinIO bucket with signed links |
 | 10  | HTTPS everywhere, HSTS, CORS only for the web domain, security headers (helmet)                                                                            | Code: done; Server: Caddy gets certificates               | `bootstrap.ts`, `deploy/staging/Caddyfile`                                                                                                                   |
-| 11  | PostgreSQL and Redis not reachable from the internet; SSH by key only; firewall opens only 80 and 443                                                      | Code: done (no ports published in compose); Server: to do | `deploy/staging/docker-compose.yml`; on the server: `ufw allow 80,443/tcp`, `PasswordAuthentication no`                                                      |
-| 12  | Data deletion on request: a contact with its messages, and the whole company with its channels; the instruction URL is in the Meta app                     | Code: done (week 5); Owner: to do                         | `DELETE /contacts/:id`, `DELETE /company`; owner publishes a data deletion page and puts its URL into the Meta app                                           |
+| 11  | PostgreSQL and Redis not reachable from the internet; SSH by key only; firewall opens only 80 and 443                                                      | Code: done (no ports published in compose); Server: to do | `deploy/staging/docker-compose.yml`; server commands in `docs/pilot.md` step 1                                                                               |
+| 12  | Data deletion on request: a contact with its messages, and the whole company with its channels; the instruction URL is in the Meta app                     | Code: done (week 6: public pages); Owner: to do           | `DELETE /contacts/:id`, `DELETE /company`; public `/privacy` and `/data-deletion` (web); owner sets `LEGAL_*` and puts both URLs into the Meta app           |
 | 13  | Audit log for channel connect/disconnect, role changes, AI settings                                                                                        | Code: done                                                | `audit_log`: channel._, user._, ai_settings.update, team_settings.update, contact.merged/deleted, contacts.exported                                          |
 | 14  | Sentry without personal data; alerts on queue growth, send failures, lost Meta subscription                                                                | Code: done (week 5); Owner: Sentry project, alert chat    | `ops/`, `docs/operations.md`                                                                                                                                 |
 | 15  | Rotation of the Meta App Secret and the encryption key possible (key version stored)                                                                       | Code: done                                                | `credentials_key_ver`, `SECRETS_ENCRYPTION_OLD_KEYS`                                                                                                         |
@@ -30,7 +30,7 @@ up; "Owner" items need accounts or decisions outside the repo.
 ## Open before real customers
 
 1. Server hardening (item 11) when the server exists.
-2. Data deletion page for the Meta app (item 12).
+2. Put `https://APP_DOMAIN/privacy` and `/data-deletion` into the Meta app, with `LEGAL_ENTITY_NAME` and `LEGAL_CONTACT_EMAIL` set (item 12).
 3. Sentry project and ops Telegram chat (item 14).
 4. Encrypted off-site backups (`BACKUP_PASSPHRASE`, `BACKUP_S3_*`).
 5. Customer media download into the private bucket (item 9), planned with media in the inbox.

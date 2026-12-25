@@ -10,6 +10,8 @@ import {
 } from '@/lib/session';
 
 const AUTH_PAGES = ['/login', '/register'];
+/** Open to everyone, signed in or not (the Meta app links to them). */
+const PUBLIC_PAGES = ['/privacy', '/data-deletion'];
 
 /**
  * Keeps the session alive and guards pages: a missing or expiring access token is refreshed with
@@ -17,6 +19,7 @@ const AUTH_PAGES = ['/login', '/register'];
  */
 export async function proxy(request: NextRequest): Promise<NextResponse> {
   const { pathname, search } = request.nextUrl;
+  if (PUBLIC_PAGES.includes(pathname)) return NextResponse.next();
   const isAuthPage = AUTH_PAGES.includes(pathname);
   const access = request.cookies.get(ACCESS_COOKIE)?.value;
   const refreshToken = request.cookies.get(REFRESH_COOKIE)?.value;
