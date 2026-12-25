@@ -125,7 +125,7 @@ describe('Auth and team (e2e)', () => {
       expect(chosen.body.tenant.id).toBe(other.tenant.id);
     });
 
-    it('rotates refresh tokens and rejects a used one', async () => {
+    it('rotates refresh tokens, with a short leeway for parallel refreshes', async () => {
       const first = (
         await login({ email, password: PASSWORD, company: owner.tenant.slug }).expect(200)
       ).body as AuthSession;
@@ -136,11 +136,12 @@ describe('Auth and team (e2e)', () => {
           .expect(200)
       ).body as AuthSession;
       expect(second.refreshToken).not.toBe(first.refreshToken);
+      await http().get('/api/v1/auth/me').set(bearer(second)).expect(200);
+      // Parallel refreshes from the web app: a just-rotated token works again for a few seconds.
       await http()
         .post('/api/v1/auth/refresh')
         .send({ refreshToken: first.refreshToken })
-        .expect(401);
-      await http().get('/api/v1/auth/me').set(bearer(second)).expect(200);
+        .expect(200);
     });
 
     it('a stolen (reused) refresh token ends all sessions of the user', async () => {

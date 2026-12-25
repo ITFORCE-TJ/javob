@@ -11,6 +11,8 @@
 -- refresh_tokens gets tenant_id like every other tenant-owned table (table is empty everywhere:
 -- nothing has been deployed yet).
 ALTER TABLE "refresh_tokens" ADD COLUMN "tenant_id" UUID NOT NULL;
+-- Set when a token is revoked by rotation; only those get the short reuse leeway.
+ALTER TABLE "refresh_tokens" ADD COLUMN "replaced_by_id" UUID;
 CREATE INDEX "refresh_tokens_tenant_id_idx" ON "refresh_tokens"("tenant_id");
 ALTER TABLE "refresh_tokens" ADD CONSTRAINT "refresh_tokens_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 

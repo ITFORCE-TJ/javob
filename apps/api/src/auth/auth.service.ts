@@ -83,7 +83,7 @@ export class AuthService {
             entityId: tenantId,
             data: { slug },
           });
-          return this.issueSession(tx, user, tenant, client);
+          return (await this.issueSession(tx, user, tenant, client)).session;
         });
       } catch (error) {
         if (!isUniqueViolation(error)) throw error;
@@ -165,7 +165,7 @@ export class AuthService {
         select: tenantSelect,
       });
       await tx.user.update({ where: { id: user.id }, data: { lastSeenAt: new Date() } });
-      return this.issueSession(tx, user, tenant, client);
+      return (await this.issueSession(tx, user, tenant, client)).session;
     });
   }
 
@@ -183,8 +183,10 @@ export class AuthService {
         });
         if (!row || row.tokenHash !== hashToken(refreshToken)) return { error: 'invalid' };
         if (row.revokedAt) {
+          // Logged out, password changed, or revoked after a reuse: never valid again.
+          if (!row.replacedById) return { error: 'invalid' };
           if (Date.now() - row.revokedAt.getTime() > REUSE_GRACE_MS) {
-            // Someone replayed an old token: end every session of this user.
+            // A rotated token replayed later: someone has a copy. End every session of this user.
             await tx.refreshToken.updateMany({
               where: { userId: row.userId, tenantId: claims.tenantId, revokedAt: null },
               data: { revokedAt: new Date() },
@@ -198,7 +200,7 @@ export class AuthService {
             });
             return { error: 'reused' };
           }
-          return { error: 'invalid' };
+          // Within the leeway: issue another pair below; the old row stays as it is.
         }
         if (row.expiresAt.getTime() <= Date.now()) return { error: 'invalid' };
 
@@ -208,10 +210,16 @@ export class AuthService {
         });
         if (!user || user.tenant.status !== 'active') return { error: 'invalid' };
 
-        await tx.refreshToken.update({ where: { id: row.id }, data: { revokedAt: new Date() } });
         const { tenant, ...plainUser } = user;
         const { status: _status, ...plainTenant } = tenant;
-        return { session: await this.issueSession(tx, plainUser, plainTenant, client) };
+        const issued = await this.issueSession(tx, plainUser, plainTenant, client);
+        if (!row.revokedAt) {
+          await tx.refreshToken.update({
+            where: { id: row.id },
+            data: { revokedAt: new Date(), replacedById: issued.refreshTokenId },
+          });
+        }
+        return { session: issued.session };
       },
     );
 
@@ -287,7 +295,7 @@ export class AuthService {
     user: AuthUser,
     tenant: AuthTenant,
     client: ClientInfo,
-  ): Promise<AuthSession> {
+  ): Promise<{ session: AuthSession; refreshTokenId: string }> {
     const tokenId = uuidv7();
     const refreshExpiresAt = this.tokens.refreshExpiry();
     const refresh = await this.tokens.signRefresh(
@@ -309,7 +317,7 @@ export class AuthService {
       tenantId: tenant.id,
       role: user.role,
     });
-    return {
+    const session: AuthSession = {
       accessToken: access.token,
       accessTokenExpiresAt: access.expiresAt.toISOString(),
       refreshToken: refresh.token,
@@ -317,6 +325,7 @@ export class AuthService {
       user,
       tenant,
     };
+    return { session, refreshTokenId: tokenId };
   }
 }
 
