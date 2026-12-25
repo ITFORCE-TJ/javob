@@ -28,6 +28,8 @@ pnpm lint && pnpm typecheck && pnpm test && pnpm build
 pnpm --filter @javob/api test:e2e   # needs postgres + redis
 pnpm --filter @javob/api ai:eval    # AI quality on apps/api/eval (real APIs if keys are set)
 pnpm --filter @javob/api load-test  # webhooks at 50/s against a running API + worker (docs/operations.md)
+pnpm --filter @javob/api pilot:onboard -- --file x.json  # pilot company from JSON via the API (docs/pilot.md)
+pnpm --filter @javob/api pilot:report -- --tenant <id>   # daily pilot review (MVP numbers + conversations)
 ```
 
 ## Rules that matter most
@@ -68,6 +70,7 @@ Inbox (done: webhooks, ingest/outbound workers, Telegram bot and Business, Socke
 (done: knowledge base, templates, ai-reply worker with Claude + Voyage, drafts, handoff, eval set) ->
 4 Meta channels (done: WhatsApp Embedded Signup, Instagram Login, Messenger page, Meta webhooks with
 signature, delivery statuses, WhatsApp templates, HUMAN_AGENT window, Instagram token refresh) -> 5 polish
-(in PR: assignment + round robin with Redis presence, notes, tags, contacts merge/export/deletion, plan
+(done: assignment + round robin with Redis presence, notes, tags, contacts merge/export/deletion, plan
 limits, analytics, team screen, Sentry, /metrics, alerts, backups, API rate limit, AI daily budget,
-load test) -> 6 pilot. Details in README.md and docs/.
+load test) -> 6 pilot (in PR: `pilot:onboard`, `pilot:report`, plan `pilot`, public /privacy and
+/data-deletion, runbook docs/pilot.md). Details in README.md and docs/.

@@ -4,6 +4,9 @@ Configuration for a single staging server: Postgres (pgvector), Redis, MinIO, th
 worker, the web app and Caddy (automatic HTTPS). **Nothing is deployed yet**: this folder is
 ready for when a server and domains exist.
 
+Launching the pilot on this server, step by step (server hardening, keys, checks, onboarding
+companies, daily review): `docs/pilot.md`.
+
 ## What you need
 
 - A Linux server with Docker Engine 25+ and the compose plugin, ports 80 and 443 open.
@@ -42,3 +45,7 @@ git pull && docker compose up -d --build   # migrate runs again before the new a
 - Monitoring: set `METRICS_TOKEN` for `/metrics`, `SENTRY_DSN` for errors and the two
   `ALERT_TELEGRAM_*` values for alerts (`docs/operations.md`).
 - MinIO is only reachable inside the compose network.
+- Public pages for the Meta app: `https://APP_DOMAIN/privacy` and `/data-deletion` show
+  `LEGAL_ENTITY_NAME` and `LEGAL_CONTACT_EMAIL`.
+- One-off scripts run in the API image, e.g.
+  `docker compose run --rm api node dist/scripts/pilot-report.js --tenant <id>`.

@@ -22,7 +22,9 @@
     "db:studio": "prisma studio",
     "telegram:shared-webhook": "nest build && node dist/scripts/telegram-shared-webhook.js",
     "ai:eval": "nest build && node dist/scripts/ai-eval.js",
-    "load-test": "nest build && node dist/scripts/load-test.js"
+    "load-test": "nest build && node dist/scripts/load-test.js",
+    "pilot:onboard": "nest build && node dist/scripts/pilot-onboard.js",
+    "pilot:report": "nest build && node dist/scripts/pilot-report.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",

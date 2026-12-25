@@ -200,6 +200,18 @@ pnpm --filter @javob/api ai:eval   # берёт провайдеров из apps
   запросов к API и нагрузочный тест: `docs/operations.md`. Чек-лист безопасности перед пилотом:
   `docs/security-checklist.md`.
 
+## Пилот (неделя 6)
+
+Запуск сервера, ключи, проверки, онбординг компаний и ежедневный разбор: `docs/pilot.md`.
+
+- `pilot:onboard` создаёт пилотную компанию из JSON (`docs/pilot/company.example.json`) через
+  API: владелец и операторы со сгенерированными паролями, настройки AI и команды, шаблоны, база
+  знаний (текст, сайты, файлы), тариф `pilot`. Повторный запуск добавляет только недостающее.
+- `pilot:report` — ежедневный отчёт по компании: критерии MVP, цифры, надёжность и список
+  диалогов для разбора (передачи оператору, ошибки и неуверенные ответы AI).
+- Публичные страницы `/privacy` и `/data-deletion` для приложения Meta (`LEGAL_ENTITY_NAME`,
+  `LEGAL_CONTACT_EMAIL` в окружении веба).
+
 ## Docker и staging
 
 `apps/api/Dockerfile` (API, воркер и разовый запуск миграций), `apps/web/Dockerfile` (Next.js
@@ -208,20 +220,22 @@ standalone). Конфигурация staging на одном сервере с 
 
 ## Команды
 
-| Команда                              | Что делает                                                |
-| ------------------------------------ | --------------------------------------------------------- |
-| `pnpm dev`                           | API и веб в режиме разработки                             |
-| `pnpm build`                         | сборка всех пакетов                                       |
-| `pnpm lint` / `pnpm format`          | ESLint / Prettier                                         |
-| `pnpm typecheck`                     | проверка типов                                            |
-| `pnpm test`                          | unit-тесты (Vitest)                                       |
-| `pnpm --filter @javob/api test:e2e`  | e2e-тесты API на реальных Postgres и Redis                |
-| `pnpm db:migrate`                    | новая миграция (см. `.claude/skills/database-migrations`) |
-| `pnpm db:deploy`                     | применить миграции                                        |
-| `pnpm db:studio`                     | Prisma Studio                                             |
-| `pnpm db:app-role`                   | создать роль `javob_app` в старом томе Postgres           |
-| `pnpm --filter @javob/api ai:eval`   | проверка качества AI на тестовом наборе                   |
-| `pnpm --filter @javob/api load-test` | нагрузочный тест вебхуков (`docs/operations.md`)          |
+| Команда                                  | Что делает                                                |
+| ---------------------------------------- | --------------------------------------------------------- |
+| `pnpm dev`                               | API и веб в режиме разработки                             |
+| `pnpm build`                             | сборка всех пакетов                                       |
+| `pnpm lint` / `pnpm format`              | ESLint / Prettier                                         |
+| `pnpm typecheck`                         | проверка типов                                            |
+| `pnpm test`                              | unit-тесты (Vitest)                                       |
+| `pnpm --filter @javob/api test:e2e`      | e2e-тесты API на реальных Postgres и Redis                |
+| `pnpm db:migrate`                        | новая миграция (см. `.claude/skills/database-migrations`) |
+| `pnpm db:deploy`                         | применить миграции                                        |
+| `pnpm db:studio`                         | Prisma Studio                                             |
+| `pnpm db:app-role`                       | создать роль `javob_app` в старом томе Postgres           |
+| `pnpm --filter @javob/api ai:eval`       | проверка качества AI на тестовом наборе                   |
+| `pnpm --filter @javob/api load-test`     | нагрузочный тест вебхуков (`docs/operations.md`)          |
+| `pnpm --filter @javob/api pilot:onboard` | пилотная компания из JSON (`docs/pilot.md`)               |
+| `pnpm --filter @javob/api pilot:report`  | ежедневный отчёт по пилоту (`docs/pilot.md`)              |
 
 ## План по неделям
 
@@ -232,8 +246,8 @@ standalone). Конфигурация staging на одном сервере с 
 | 2      | Конвейер сообщений (вебхуки → очереди), адаптер Telegram (бот и Business), WebSocket, Inbox                                                   | готово |
 | 3      | AI: база знаний, RAG на pgvector, шаблоны, режимы ai/ai_draft/human, передача оператору, тестовый набор                                       | готово |
 | 4      | WhatsApp (Embedded Signup), Instagram, Messenger, окно 24 часа                                                                                | готово |
-| 5      | Назначение диалогов, карточка клиента, аналитика, бэкапы, мониторинг, нагрузочный тест                                                        | в PR   |
-| 6      | Пилот с 3 компаниями                                                                                                                          |        |
+| 5      | Назначение диалогов, карточка клиента, аналитика, бэкапы, мониторинг, нагрузочный тест                                                        | готово |
+| 6      | Пилот с 3 компаниями: онбординг, ежедневный отчёт, страницы для Meta, инструкция запуска (`docs/pilot.md`)                                    | в PR   |
 
 Задачи владельца, которые идут параллельно с кодом (не зависят от разработчиков): Meta
 Business Portfolio и верификация бизнеса, приложение Meta, страницы политики
