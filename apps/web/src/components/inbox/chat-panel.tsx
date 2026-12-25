@@ -3,23 +3,31 @@
 import {
   type ConversationDetail,
   type ConversationMode,
+  type ConversationNoteItem,
   type MessageItem,
   type NormalizedAttachment,
   type OutboundAttachment,
+  type TeamMember,
+  type UserRole,
 } from '@javob/shared';
-import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/cn';
 import {
+  assigneeLabel,
   CHANNEL_NAMES,
   contactName,
   HANDOFF_REASON_LABELS,
+  mergeTimeline,
   MODE_OPTIONS,
   sendErrorText,
+  visibleNotes,
 } from '@/lib/inbox-format';
 import { LocalTime } from '@/components/local-time';
+import { AssigneeControl } from './assignee-control';
 import { ContactAvatar } from './avatar';
-import { TemplateComposer } from './template-composer';
+import { Composer } from './composer';
+import { NoteItem } from './note-item';
 
 const ATTACHMENT_LABELS: Record<string, string> = {
   image: 'Фото',
@@ -64,14 +72,22 @@ function statusText(m: MessageItem): string | null {
   return 'отправлено';
 }
 
-function Bubble({ message, name }: { message: MessageItem; name: string }) {
+function Bubble({
+  message,
+  name,
+  memberNames,
+}: {
+  message: MessageItem;
+  name: string;
+  memberNames: ReadonlyMap<string, string>;
+}) {
   const incoming = message.direction === 'in';
   const status = statusText(message);
   const author =
     message.senderType === 'ai'
       ? 'AI-ассистент'
       : message.senderType === 'operator'
-        ? 'Оператор'
+        ? ((message.senderUserId && memberNames.get(message.senderUserId)) ?? 'Оператор')
         : null;
   return (
     <li className={cn('flex items-end gap-2', incoming ? 'justify-start' : 'justify-end')}>
@@ -193,9 +209,17 @@ function DraftCard({
 export function ChatPanel({
   detail,
   messages,
+  notes,
+  members,
+  memberNames,
+  me,
   hasOlder,
   loading,
   onBack,
+  onShowCard,
+  onAssign,
+  onAddNote,
+  onDeleteNote,
   onSend,
   onSendDraft,
   onRejectDraft,
@@ -207,9 +231,18 @@ export function ChatPanel({
 }: {
   detail: ConversationDetail | null;
   messages: MessageItem[];
+  notes: ConversationNoteItem[];
+  members: TeamMember[];
+  memberNames: ReadonlyMap<string, string>;
+  me: { id: string; role: UserRole };
   hasOlder: boolean;
   loading: boolean;
   onBack: () => void;
+  /** Narrow screens: show the client card in place of the chat. */
+  onShowCard: () => void;
+  onAssign: (assignee: string | null) => void;
+  onAddNote: (text: string) => Promise<string | null>;
+  onDeleteNote: (noteId: string) => Promise<string | null>;
   onSend: (text: string) => Promise<string | null>;
   onSendDraft: (text?: string) => Promise<string | null>;
   onRejectDraft: () => Promise<string | null>;
@@ -221,23 +254,16 @@ export function ChatPanel({
   onClose: () => void;
   onOlder: () => void;
 }) {
-  const [text, setText] = useState('');
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const listRef = useRef<HTMLOListElement>(null);
   const sent = messages.filter((m) => !m.isDraft);
   const draft = messages.filter((m) => m.isDraft).at(-1) ?? null;
-  const lastId = sent.at(-1)?.id;
+  const timeline = mergeTimeline(sent, visibleNotes(notes, sent[0]?.createdAt ?? null, hasOlder));
+  const lastId = timeline.at(-1)?.id;
 
   useEffect(() => {
     const el = listRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [lastId, detail?.id]);
-
-  useEffect(() => {
-    setText('');
-    setError(null);
-  }, [detail?.id]);
 
   if (!detail) {
     return (
@@ -259,26 +285,11 @@ export function ChatPanel({
         ? 'Клиент писал больше 7 дней назад: канал не позволяет ответить, пока он не напишет снова'
         : 'Клиент писал больше 24 часов назад: этот канал не позволяет ответить сейчас'
       : null;
-  const useTemplate = detail.needsTemplate && !closed;
-
-  async function submit(event?: FormEvent) {
-    event?.preventDefault();
-    const value = text.trim();
-    if (!value || sending || blockedReason) return;
-    setSending(true);
-    setError(null);
-    const failure = await onSend(value);
-    setSending(false);
-    if (failure) setError(failure);
-    else setText('');
-  }
-
-  function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-      event.preventDefault();
-      void submit();
-    }
-  }
+  const canManage = me.role !== 'operator';
+  const assignedToOther =
+    detail.assigneeId && detail.assigneeId !== me.id
+      ? assigneeLabel(detail.assigneeId, me.id, memberNames)
+      : null;
 
   return (
     <section aria-label={`Диалог: ${name}`} className="flex min-h-0 flex-col">
@@ -299,7 +310,14 @@ export function ChatPanel({
             {CHANNEL_NAMES[detail.channel.type]} · {detail.channel.name}
           </span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <AssigneeControl
+            assigneeId={detail.assigneeId}
+            members={members}
+            me={me}
+            disabled={closed}
+            onAssign={onAssign}
+          />
           <div
             role="radiogroup"
             aria-label="Кто отвечает"
@@ -328,6 +346,9 @@ export function ChatPanel({
               Закрыть
             </Button>
           )}
+          <Button variant="default" className="xl:hidden" onClick={onShowCard}>
+            Клиент
+          </Button>
         </div>
       </header>
 
@@ -395,68 +416,40 @@ export function ChatPanel({
             </button>
           </li>
         )}
-        {sent.map((m) => (
-          <Bubble key={m.id} message={m} name={name} />
-        ))}
+        {timeline.map((item) =>
+          item.kind === 'message' ? (
+            <Bubble key={item.id} message={item.message} name={name} memberNames={memberNames} />
+          ) : (
+            <NoteItem
+              key={item.id}
+              note={item.note}
+              canDelete={canManage || item.note.authorId === me.id}
+              onDelete={onDeleteNote}
+            />
+          ),
+        )}
       </ol>
 
       {draft && !closed && (
         <DraftCard
           draft={draft}
-          disabled={Boolean(blockedReason)}
+          disabled={Boolean(blockedReason) || Boolean(assignedToOther)}
           onSend={onSendDraft}
           onReject={onRejectDraft}
         />
       )}
 
-      {useTemplate ? (
-        <TemplateComposer
-          channelId={detail.channel.id}
-          canSync={canManageChannels}
-          onSend={onSendTemplate}
-        />
-      ) : (
-        <form onSubmit={submit} className="border-t border-line p-3">
-          <label htmlFor="reply" className="sr-only">
-            Ответ клиенту
-          </label>
-          <div className="flex flex-col gap-2 rounded-[12px] border border-line bg-panel px-3 py-2 focus-within:border-ai focus-within:ring-2 focus-within:ring-ai/25">
-            <textarea
-              id="reply"
-              rows={2}
-              value={text}
-              maxLength={4096}
-              disabled={Boolean(blockedReason)}
-              onChange={(e) => setText(e.target.value)}
-              onKeyDown={onKeyDown}
-              placeholder={
-                blockedReason ?? 'Напишите ответ… Enter отправит, Shift+Enter перенесёт строку'
-              }
-              className="min-h-[44px] resize-none bg-transparent text-[13.5px] text-text outline-none placeholder:text-muted disabled:cursor-not-allowed"
-            />
-            <div className="flex items-center justify-between gap-2">
-              <span
-                className={cn('text-[12px]', error ? 'text-bad' : 'text-muted')}
-                role={error ? 'alert' : undefined}
-              >
-                {error ??
-                  (blockedReason
-                    ? ''
-                    : detail.mode === 'ai'
-                      ? 'Ваш ответ переключит диалог на вас'
-                      : 'Ответ уйдёт клиенту от имени компании')}
-              </span>
-              <Button
-                type="submit"
-                variant="primary"
-                disabled={!text.trim() || sending || Boolean(blockedReason)}
-              >
-                {sending ? 'Отправляем…' : 'Отправить'}
-              </Button>
-            </div>
-          </div>
-        </form>
-      )}
+      <Composer
+        detail={detail}
+        blockedReason={blockedReason}
+        assignedToOther={closed ? null : assignedToOther}
+        canTake={canManage}
+        canManageChannels={canManageChannels}
+        onTake={() => onAssign('me')}
+        onSend={onSend}
+        onSendTemplate={onSendTemplate}
+        onAddNote={onAddNote}
+      />
     </section>
   );
 }

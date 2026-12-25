@@ -13,6 +13,7 @@ import {
 import {
   type ConversationDetail,
   type ConversationListItem,
+  type ConversationNoteItem,
   type ConversationPage,
   type MessageItem,
   type MessagePage,
@@ -20,6 +21,8 @@ import {
 import { Auth, type AuthContext } from '../auth/auth-context';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import {
+  type CreateNoteInput,
+  createNoteSchema,
   type ListConversationsQuery,
   listConversationsSchema,
   type ListMessagesQuery,
@@ -92,6 +95,30 @@ export class ConversationsController {
   @HttpCode(HttpStatus.NO_CONTENT)
   rejectDraft(@Auth() auth: AuthContext, @Param('id') id: string): Promise<void> {
     return this.conversations.rejectDraft(auth, id);
+  }
+
+  @Get(':id/notes')
+  notes(@Auth() auth: AuthContext, @Param('id') id: string): Promise<ConversationNoteItem[]> {
+    return this.conversations.listNotes(auth, id);
+  }
+
+  @Post(':id/notes')
+  addNote(
+    @Auth() auth: AuthContext,
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(createNoteSchema)) body: CreateNoteInput,
+  ): Promise<ConversationNoteItem> {
+    return this.conversations.addNote(auth, id, body);
+  }
+
+  @Delete(':id/notes/:noteId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  deleteNote(
+    @Auth() auth: AuthContext,
+    @Param('id') id: string,
+    @Param('noteId') noteId: string,
+  ): Promise<void> {
+    return this.conversations.deleteNote(auth, id, noteId);
   }
 
   @Post(':id/read')

@@ -36,6 +36,9 @@ git pull && docker compose up -d --build   # migrate runs again before the new a
 
 - `SECRETS_ENCRYPTION_KEY` encrypts channel tokens in the database. Losing it means reconnecting
   every channel; keep a copy in a password manager. Rotation: see `apps/api/src/crypto`.
-- Postgres and MinIO data live in Docker volumes; set up `pg_dump` backups before real clients.
-- The worker has no queues until week 2; it starts and idles.
+- Postgres and MinIO data live in Docker volumes. The `backup` service dumps Postgres daily and
+  tests a restore monthly; turn on encryption and the off-site copy before real clients
+  (`deploy/backup/README.md`).
+- Monitoring: set `METRICS_TOKEN` for `/metrics`, `SENTRY_DSN` for errors and the two
+  `ALERT_TELEGRAM_*` values for alerts (`docs/operations.md`).
 - MinIO is only reachable inside the compose network.

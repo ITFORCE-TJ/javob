@@ -1,21 +1,29 @@
 'use client';
 
 import {
-  type ConversationDetail,
+  type ContactDetail,
+  type ConversationAssignedEvent,
   type ConversationFilter,
   type ConversationListItem,
   type ConversationMode,
+  type ConversationNoteItem,
   type ConversationPage,
   type HandoffCreatedEvent,
   type MessageItem,
-  type MessagePage,
+  type PresenceEvent,
+  type TeamMember,
+  type UserRole,
 } from '@javob/shared';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  addNote,
+  deleteNote,
+  fetchContactTags,
   fetchConversation,
   fetchConversations,
   fetchOlderMessages,
   markConversationRead,
+  type OpenedConversation,
   rejectDraft,
   sendDraft,
   sendReply,
@@ -33,7 +41,13 @@ import { ConversationList } from './conversation-list';
 export interface InboxInitial {
   filter: ConversationFilter;
   page: ConversationPage;
-  selected: { detail: ConversationDetail; messages: MessagePage } | null;
+  selected: OpenedConversation | null;
+}
+
+const ASSIGNED_TO_OTHER_TEXT = 'Диалог уже ведёт другой сотрудник: сначала заберите его себе';
+
+function upsertNote(list: ConversationNoteItem[], note: ConversationNoteItem) {
+  return list.some((n) => n.id === note.id) ? list : [...list, note];
 }
 
 function upsertMessage(list: MessageItem[], message: MessageItem): MessageItem[] {
@@ -56,13 +70,15 @@ function upsertMessage(list: MessageItem[], message: MessageItem): MessageItem[]
 /** Three-column inbox from the prototype: list, chat, client card. Live through the WebSocket. */
 export function InboxClient({
   initial,
-  myUserId,
-  canManageChannels = false,
+  members: initialMembers,
+  me,
 }: {
   initial: InboxInitial;
-  myUserId: string;
-  canManageChannels?: boolean;
+  members: TeamMember[];
+  me: { id: string; role: UserRole };
 }) {
+  const myUserId = me.id;
+  const canManage = me.role !== 'operator';
   const [filter, setFilter] = useState(initial.filter);
   const [items, setItems] = useState(initial.page.items);
   const [nextCursor, setNextCursor] = useState(initial.page.nextCursor);
@@ -72,6 +88,14 @@ export function InboxClient({
   const [prevCursor, setPrevCursor] = useState(initial.selected?.messages.prevCursor ?? null);
   const [chatLoading, setChatLoading] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [notes, setNotes] = useState(initial.selected?.notes ?? []);
+  const [members, setMembers] = useState(initialMembers);
+  const [showCard, setShowCard] = useState(false);
+  const [contactReload, setContactReload] = useState(0);
+  const [tagSuggestions, setTagSuggestions] = useState<string[] | null>(null);
+  const memberNames = useMemo(() => new Map(members.map((m) => [m.id, m.name])), [members]);
+  const contactIdRef = useRef<string | null>(initial.selected?.detail.contact.id ?? null);
+  contactIdRef.current = detail?.contact.id ?? null;
   const selectedRef = useRef<string | null>(detail?.id ?? null);
   const filterRef = useRef(filter);
   filterRef.current = filter;
@@ -110,6 +134,7 @@ export function InboxClient({
       setDetail(result.data.detail);
       setMessages(result.data.messages.items);
       setPrevCursor(result.data.messages.prevCursor);
+      setNotes(result.data.notes);
       if (result.data.detail.unreadCount > 0) void markRead(id);
     },
     [markRead, syncUrl],
@@ -184,8 +209,47 @@ export function InboxClient({
     setDetail((d) => (d ? { ...d, mode: 'human', handoff } : d));
   }, []);
 
+  const onAssigned = useCallback(
+    (event: ConversationAssignedEvent) => {
+      setItems((list) => {
+        const current = list.find((c) => c.id === event.conversationId);
+        if (!current) return list;
+        const next = { ...current, assigneeId: event.assigneeId };
+        const rest = list.filter((c) => c.id !== event.conversationId);
+        return matchesFilter(next, filterRef.current, myUserId)
+          ? sortConversations([next, ...rest])
+          : rest;
+      });
+      if (event.conversationId === selectedRef.current) {
+        setDetail((d) => (d ? { ...d, assigneeId: event.assigneeId } : d));
+      }
+    },
+    [myUserId],
+  );
+
   const { connected } = useRealtime({
     'conversation.updated': onConversationUpdated as (data: never) => void,
+    'conversation.assigned': onAssigned as (data: never) => void,
+    presence: ((event: PresenceEvent) => {
+      setMembers((list) =>
+        list.map((m) => (m.id === event.userId ? { ...m, isOnline: event.isOnline } : m)),
+      );
+    }) as (data: never) => void,
+    'note.created': ((note: ConversationNoteItem) => {
+      if (note.conversationId === selectedRef.current) setNotes((list) => upsertNote(list, note));
+    }) as (data: never) => void,
+    'note.deleted': ((event: { conversationId: string; id: string }) => {
+      if (event.conversationId === selectedRef.current) {
+        setNotes((list) => list.filter((n) => n.id !== event.id));
+      }
+    }) as (data: never) => void,
+    'contact.merged': ((event: { sourceId: string; targetId: string }) => {
+      const shown = contactIdRef.current;
+      if (shown !== event.sourceId && shown !== event.targetId) return;
+      // The conversation may now belong to the target card: reload it, then the card.
+      if (selectedRef.current) void open(selectedRef.current);
+      setContactReload((n) => n + 1);
+    }) as (data: never) => void,
     'message.created': onMessage as (data: never) => void,
     'message.status': onMessage as (data: never) => void,
     'ai.draft': onDraft as (data: never) => void,
@@ -235,6 +299,10 @@ export function InboxClient({
         return 'Прошло больше 24 часов: в WhatsApp можно отправить только шаблон';
       if (result.error.code === 'CHANNEL_DISCONNECTED')
         return 'Канал отключён: подключите его снова';
+      if (result.error.code === 'ASSIGNED_TO_OTHER') {
+        void open(detail.id);
+        return ASSIGNED_TO_OTHER_TEXT;
+      }
       return 'Не удалось отправить. Попробуйте ещё раз.';
     }
     setMessages((list) => upsertMessage(list, result.data));
@@ -257,6 +325,10 @@ export function InboxClient({
     if (code === 'WINDOW_CLOSED') return 'Прошло больше 24 часов: канал не позволяет ответить';
     if (code === 'CHANNEL_DISCONNECTED') return 'Канал отключён: подключите его снова';
     if (code === 'NOT_FOUND') return 'Черновик уже отправлен или удалён';
+    if (code === 'ASSIGNED_TO_OTHER') {
+      if (detail) void open(detail.id);
+      return ASSIGNED_TO_OTHER_TEXT;
+    }
     return 'Не удалось отправить. Попробуйте ещё раз.';
   }
 
@@ -276,17 +348,76 @@ export function InboxClient({
     return null;
   }
 
-  async function patch(change: Parameters<typeof updateConversation>[1]) {
-    if (!detail) return;
+  async function patch(change: Parameters<typeof updateConversation>[1]): Promise<string | null> {
+    if (!detail) return null;
     const result = await updateConversation(detail.id, change);
     if (!result.ok) {
-      setNotice(
-        result.error.code === 'CONFLICT' ? result.error.message : 'Не удалось изменить диалог',
-      );
-      return;
+      const code = result.error.code;
+      const text =
+        code === 'CONFLICT'
+          ? result.error.message
+          : code === 'ASSIGNED_TO_OTHER' || (code === 'FORBIDDEN' && change.assignee !== undefined)
+            ? 'Этот диалог уже взял другой сотрудник'
+            : code === 'VALIDATION_FAILED' && change.tags
+              ? 'Не больше 20 тегов, каждый до 40 символов'
+              : 'Не удалось изменить диалог';
+      setNotice(text);
+      if (code === 'ASSIGNED_TO_OTHER' || code === 'FORBIDDEN') void open(detail.id);
+      return text;
     }
     setDetail(result.data);
     onConversationUpdated(result.data);
+    return null;
+  }
+
+  async function addNoteNow(text: string): Promise<string | null> {
+    if (!detail) return null;
+    const result = await addNote(detail.id, text);
+    if (!result.ok) return 'Не удалось сохранить заметку';
+    setNotes((list) => upsertNote(list, result.data));
+    return null;
+  }
+
+  async function deleteNoteNow(noteId: string): Promise<string | null> {
+    if (!detail) return null;
+    const result = await deleteNote(detail.id, noteId);
+    if (!result.ok && result.error.code !== 'NOT_FOUND') {
+      return result.error.code === 'FORBIDDEN'
+        ? 'Удалить заметку может автор или администратор'
+        : 'Не удалось удалить заметку';
+    }
+    setNotes((list) => list.filter((n) => n.id !== noteId));
+    return null;
+  }
+
+  const loadSuggestions = useCallback(() => {
+    if (tagSuggestions !== null) return;
+    setTagSuggestions([]);
+    void fetchContactTags().then((result) => {
+      if (result.ok) setTagSuggestions(result.data);
+    });
+  }, [tagSuggestions]);
+
+  /** The card's name or phone changed: show it in the list and the chat header too. */
+  function onContactSaved(contact: ContactDetail) {
+    const change = (c: ConversationListItem['contact']) =>
+      c.id === contact.id ? { ...c, name: contact.name, phone: contact.phone } : c;
+    setItems((list) => list.map((c) => ({ ...c, contact: change(c.contact) })));
+    setDetail((d) => (d ? { ...d, contact: change(d.contact) } : d));
+    if (contact.tags.length && tagSuggestions) {
+      setTagSuggestions((list) => [...new Set([...(list ?? []), ...contact.tags])]);
+    }
+  }
+
+  function onContactDeleted(contactId: string) {
+    setItems((list) => list.filter((c) => c.contact.id !== contactId));
+    selectedRef.current = null;
+    setDetail(null);
+    setMessages([]);
+    setNotes([]);
+    setShowCard(false);
+    syncUrl(filterRef.current, null);
+    setNotice('Клиент и вся переписка удалены');
   }
 
   return (
@@ -300,12 +431,22 @@ export function InboxClient({
           {connected ? 'Новые сообщения приходят сразу' : 'Переподключаемся…'}
         </span>
         {notice && (
-          <button type="button" className="cursor-pointer text-bad" onClick={() => setNotice(null)}>
+          <button
+            type="button"
+            className="cursor-pointer text-bad"
+            onClick={() => setNotice(null)}
+            aria-label={`${notice}. Скрыть`}
+          >
             {notice} ✕
           </button>
         )}
       </div>
-      <Card className="grid h-[calc(100vh-190px)] min-h-[560px] grid-cols-1 overflow-hidden lg:grid-cols-[320px_minmax(0,1fr)] xl:grid-cols-[320px_minmax(0,1fr)_300px]">
+      <datalist id="inbox-tag-suggestions">
+        {(tagSuggestions ?? []).map((tag) => (
+          <option key={tag} value={tag} />
+        ))}
+      </datalist>
+      <Card className="grid h-[calc(100vh-190px)] min-h-[560px] grid-cols-1 overflow-hidden lg:grid-cols-[320px_minmax(0,1fr)] xl:grid-cols-[320px_minmax(0,1fr)_320px]">
         <div className={cn('min-h-0', detail ? 'hidden lg:flex lg:flex-col' : 'flex flex-col')}>
           <ConversationList
             items={items}
@@ -313,15 +454,33 @@ export function InboxClient({
             selectedId={detail?.id ?? null}
             loading={listLoading}
             hasMore={Boolean(nextCursor)}
+            myUserId={myUserId}
+            memberNames={memberNames}
             onFilter={(f) => void changeFilter(f)}
-            onSelect={(id) => void open(id)}
+            onSelect={(id) => {
+              setShowCard(false);
+              void open(id);
+            }}
             onMore={() => void loadMore()}
           />
         </div>
-        <div className={cn('min-h-0', detail ? 'flex flex-col' : 'hidden lg:flex lg:flex-col')}>
+        <div
+          className={cn(
+            'min-h-0',
+            !detail
+              ? 'hidden lg:flex lg:flex-col'
+              : showCard
+                ? 'hidden xl:flex xl:flex-col'
+                : 'flex flex-col',
+          )}
+        >
           <ChatPanel
             detail={detail}
             messages={messages}
+            notes={notes}
+            members={members}
+            memberNames={memberNames}
+            me={me}
             hasOlder={Boolean(prevCursor)}
             loading={chatLoading}
             onBack={() => {
@@ -329,11 +488,15 @@ export function InboxClient({
               setDetail(null);
               syncUrl(filter, null);
             }}
+            onShowCard={() => setShowCard(true)}
+            onAssign={(assignee) => void patch({ assignee })}
+            onAddNote={addNoteNow}
+            onDeleteNote={deleteNoteNow}
             onSend={send}
             onSendDraft={sendDraftNow}
             onRejectDraft={rejectDraftNow}
             onSendTemplate={sendTemplateNow}
-            canManageChannels={canManageChannels}
+            canManageChannels={canManage}
             onMode={(mode: ConversationMode) => void patch({ mode })}
             onClose={() => void patch({ status: 'closed' })}
             onOlder={() => void loadOlder()}
@@ -341,8 +504,19 @@ export function InboxClient({
         </div>
         <ContactPanel
           detail={detail}
-          myUserId={myUserId}
-          onAssign={(assignee) => void patch({ assignee })}
+          visible={showCard}
+          canManage={canManage}
+          reloadKey={contactReload}
+          suggestionsId="inbox-tag-suggestions"
+          onLoadSuggestions={loadSuggestions}
+          onHide={() => setShowCard(false)}
+          onTags={(tags) => patch({ tags })}
+          onContactSaved={onContactSaved}
+          onContactDeleted={onContactDeleted}
+          onOpenConversation={(id) => {
+            setShowCard(false);
+            void open(id);
+          }}
         />
       </Card>
     </div>

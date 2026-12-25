@@ -91,6 +91,10 @@ migration `*_webhooks` adds SECURITY DEFINER functions (`webhook_channel_by_id`,
 credentials). Call them through `WebhookEventsRepository`. A function returning `void` must be
 called with `$executeRaw` (`$queryRaw` cannot deserialize void).
 
+Week 5 added two more for work across companies: `ops_stats(since)` (counts for /metrics and
+alerts, no tenant data) and `round_robin_queue(limit)` (ids of conversations waiting in
+round-robin companies).
+
 Known gap: foreign keys are checked without RLS, so code must never take a related id (contact,
 channel...) from a request without loading it inside `withTenant` first.
 

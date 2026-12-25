@@ -26,6 +26,7 @@ export function configureApp(app: INestApplication): void {
     exclude: [
       { path: 'health', method: RequestMethod.GET },
       { path: 'health/ready', method: RequestMethod.GET },
+      { path: 'metrics', method: RequestMethod.GET },
       { path: 'webhooks/{*path}', method: RequestMethod.ALL },
       // Instagram / Facebook login send the browser back here (registered in the Meta app).
       { path: 'oauth/{*path}', method: RequestMethod.GET },

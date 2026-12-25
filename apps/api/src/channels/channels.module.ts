@@ -7,5 +7,6 @@ import { OAuthController } from './oauth.controller';
 @Module({
   controllers: [ChannelsController, OAuthController],
   providers: [ChannelsService, MetaChannelsService],
+  exports: [ChannelsService],
 })
 export class ChannelsModule {}

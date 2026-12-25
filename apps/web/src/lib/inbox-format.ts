@@ -3,7 +3,9 @@ import {
   type ConversationFilter,
   type ConversationListItem,
   type ConversationMode,
+  type ConversationNoteItem,
   type HandoffReason,
+  type MessageItem,
 } from '@javob/shared';
 
 export const CHANNEL_COLORS: Record<ChannelType, string> = {
@@ -24,6 +26,7 @@ export const FILTER_TABS: { value: ConversationFilter; label: string }[] = [
   { value: 'all', label: 'Все' },
   { value: 'ai', label: 'У AI' },
   { value: 'human', label: 'Оператор' },
+  { value: 'queue', label: 'Очередь' },
   { value: 'mine', label: 'Мои' },
 ];
 
@@ -81,6 +84,7 @@ export function matchesFilter(
   if (filter === 'ai') return item.mode === 'ai' || item.mode === 'ai_draft';
   if (filter === 'human') return item.mode === 'human';
   if (filter === 'mine') return item.assigneeId === myUserId;
+  if (filter === 'queue') return item.mode === 'human' && item.assigneeId === null;
   return true;
 }
 
@@ -119,6 +123,7 @@ export const HANDOFF_REASON_LABELS: Record<HandoffReason, string> = {
   failures: 'AI не смог ответить два раза подряд',
   request: 'запрос клиента',
   error: 'ошибка AI',
+  budget: 'дневной лимит расхода AI исчерпан',
 };
 
 /** WhatsApp template preview: {{n}} -> the operator's value, or the placeholder while it is empty. */
@@ -127,4 +132,53 @@ export function previewTemplate(body: string, params: readonly string[]): string
     /\{\{\s*(\d+)\s*\}\}/g,
     (all, n: string) => params[Number(n) - 1]?.trim() || all,
   );
+}
+
+export type TimelineItem =
+  | { kind: 'message'; id: string; createdAt: string; message: MessageItem }
+  | { kind: 'note'; id: string; createdAt: string; note: ConversationNoteItem };
+
+/** Messages and internal notes in one list, oldest first (notes are never sent to the customer). */
+export function mergeTimeline(
+  messages: readonly MessageItem[],
+  notes: readonly ConversationNoteItem[],
+): TimelineItem[] {
+  const items: TimelineItem[] = [
+    ...messages.map((message) => ({
+      kind: 'message' as const,
+      id: message.id,
+      createdAt: message.createdAt,
+      message,
+    })),
+    ...notes.map((note) => ({
+      kind: 'note' as const,
+      id: note.id,
+      createdAt: note.createdAt,
+      note,
+    })),
+  ];
+  return items.sort((a, b) =>
+    a.createdAt === b.createdAt ? a.id.localeCompare(b.id) : a.createdAt.localeCompare(b.createdAt),
+  );
+}
+
+/** Notes may only be loaded from the oldest message on: older ones show with older messages. */
+export function visibleNotes(
+  notes: readonly ConversationNoteItem[],
+  oldestMessageAt: string | null,
+  hasOlder: boolean,
+): ConversationNoteItem[] {
+  if (!hasOlder || !oldestMessageAt) return [...notes];
+  return notes.filter((n) => n.createdAt >= oldestMessageAt);
+}
+
+/** Who leads the conversation, for the list and the header. */
+export function assigneeLabel(
+  assigneeId: string | null,
+  myUserId: string,
+  names: ReadonlyMap<string, string>,
+): string | null {
+  if (!assigneeId) return null;
+  if (assigneeId === myUserId) return 'вы';
+  return names.get(assigneeId) ?? 'другой сотрудник';
 }

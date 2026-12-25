@@ -1,80 +1,87 @@
-import { type ConversationDetail } from '@javob/shared';
-import type React from 'react';
-import { LocalTime } from '@/components/local-time';
+'use client';
+
+import { type ContactDetail, type ConversationDetail } from '@javob/shared';
+import { Button } from '@/components/ui/button';
 import { Pill } from '@/components/ui/pill';
+import { cn } from '@/lib/cn';
 import { CHANNEL_NAMES, contactName, modePill } from '@/lib/inbox-format';
 import { ContactAvatar } from './avatar';
+import { CustomerCard } from './customer-card';
+import { TagsEditor } from './tags-editor';
 
-/** Client card (right column). Tags, notes and the AI summary come in later weeks. */
+/** Right column: conversation tags and the full customer card. */
 export function ContactPanel({
   detail,
-  myUserId,
-  onAssign,
+  visible,
+  canManage,
+  reloadKey,
+  suggestionsId,
+  onLoadSuggestions,
+  onHide,
+  onTags,
+  onContactSaved,
+  onContactDeleted,
+  onOpenConversation,
 }: {
   detail: ConversationDetail | null;
-  myUserId: string;
-  onAssign: (assignee: 'me' | null) => void;
+  /** Narrow screens show the card in place of the chat. */
+  visible: boolean;
+  canManage: boolean;
+  reloadKey: number;
+  suggestionsId: string;
+  onLoadSuggestions: () => void;
+  onHide: () => void;
+  onTags: (tags: string[]) => Promise<string | null>;
+  onContactSaved: (contact: ContactDetail) => void;
+  onContactDeleted: (contactId: string) => void;
+  onOpenConversation: (conversationId: string) => void;
 }) {
   if (!detail) return <aside className="hidden border-l border-line xl:block" />;
   const name = contactName(detail);
   const pill = modePill(detail.mode);
-  const rows: [string, React.ReactNode][] = [
-    ['Канал', `${CHANNEL_NAMES[detail.channel.type]} · ${detail.channel.name}`],
-    ...(detail.contact.profileName
-      ? ([['Профиль', detail.contact.profileName]] as [string, React.ReactNode][])
-      : []),
-    ...(detail.contact.phone
-      ? ([['Телефон', detail.contact.phone]] as [string, React.ReactNode][])
-      : []),
-    ['Диалог начат', <LocalTime key="started" iso={detail.createdAt} format="date" />],
-    [
-      'Назначен',
-      detail.assigneeId === null
-        ? 'никому'
-        : detail.assigneeId === myUserId
-          ? 'вам'
-          : 'другому оператору',
-    ],
-  ];
   return (
     <aside
       aria-label="Карточка клиента"
-      className="hidden min-h-0 flex-col overflow-y-auto border-l border-line xl:flex"
+      className={cn(
+        'min-h-0 flex-col overflow-y-auto border-line xl:flex xl:border-l',
+        visible ? 'flex' : 'hidden',
+      )}
     >
+      <div className="flex items-center gap-2 border-b border-line px-4 py-3 xl:hidden">
+        <Button variant="ghost" onClick={onHide}>
+          ← К диалогу
+        </Button>
+      </div>
       <div className="flex flex-col items-center gap-2 border-b border-line px-5 py-6 text-center">
         <ContactAvatar name={name} size="lg" />
         <h2 className="font-display text-base font-semibold">{name}</h2>
+        <span className="text-[12px] text-muted">
+          {CHANNEL_NAMES[detail.channel.type]} · {detail.channel.name}
+        </span>
         <Pill tone={pill.tone} dot>
           {pill.label}
         </Pill>
       </div>
-      <dl className="flex flex-col gap-2.5 border-b border-line px-5 py-4 text-[13px]">
-        {rows.map(([label, value]) => (
-          <div key={label} className="flex justify-between gap-3">
-            <dt className="text-muted">{label}</dt>
-            <dd className="text-right">{value}</dd>
-          </div>
-        ))}
-      </dl>
-      <div className="px-5 py-4">
-        {detail.assigneeId === myUserId ? (
-          <button
-            type="button"
-            onClick={() => onAssign(null)}
-            className="w-full cursor-pointer rounded-control border border-line py-2 text-[13px] font-medium hover:bg-hover"
-          >
-            Снять с себя
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => onAssign('me')}
-            className="w-full cursor-pointer rounded-control border border-line py-2 text-[13px] font-medium hover:bg-hover"
-          >
-            Взять себе
-          </button>
-        )}
-      </div>
+      <section className="flex flex-col gap-2.5 border-b border-line px-5 py-4">
+        <TagsEditor
+          label="Теги диалога"
+          tags={detail.tags}
+          suggestionsId={suggestionsId}
+          onFocus={onLoadSuggestions}
+          onChange={onTags}
+        />
+      </section>
+      <CustomerCard
+        contactId={detail.contact.id}
+        reloadKey={reloadKey}
+        currentConversationId={detail.id}
+        canManage={canManage}
+        suggestionsId={suggestionsId}
+        onLoadSuggestions={onLoadSuggestions}
+        onSaved={onContactSaved}
+        onDeleted={onContactDeleted}
+        onOpenConversation={onOpenConversation}
+      />
     </aside>
   );
 }

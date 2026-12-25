@@ -21,6 +21,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { QueueService } from '../queues/queues.module';
 import { RealtimePublisher } from '../realtime/realtime.publisher';
 import { REDIS } from '../redis/redis.module';
+import { AssignmentService } from '../team/assignment.service';
 import {
   type WebhookChannel,
   WebhookEventsRepository,
@@ -73,6 +74,7 @@ export class IngestService {
     @Inject(CHANNEL_ADAPTERS) private readonly adapters: ChannelAdapters,
     @Inject(REDIS) private readonly redis: Redis,
     @Inject(ENV) private readonly env: Pick<Env, 'TELEGRAM_SHARED_BOT_TOKEN'>,
+    private readonly assignment: AssignmentService,
   ) {}
 
   async process(eventId: string): Promise<IngestOutcome> {
@@ -264,6 +266,10 @@ export class IngestService {
           this.logger.error(`Could not enqueue AI reply for ${c.id}: ${String(error)}`),
         );
     }
+    // Waiting for an operator and nobody has it: round robin (if the company uses it).
+    if (isCustomer && c.mode === 'human' && !c.assigneeId && c.status !== 'closed') {
+      await this.assignment.tryAutoAssign(tenantId, c.id);
+    }
   }
 
   private async writeMessage(
@@ -287,7 +293,15 @@ export class IngestService {
     });
     if (!identity) {
       const contact = await tx.contact.create({
-        data: { tenantId, name: ev.profileName ?? ev.handle ?? null },
+        data: {
+          tenantId,
+          name: ev.profileName ?? ev.handle ?? null,
+          // WhatsApp ids are phone numbers: the card shows it and duplicates are found by it.
+          phone:
+            channel.type === 'whatsapp' && /^\d{6,15}$/.test(ev.externalUserId)
+              ? `+${ev.externalUserId}`
+              : null,
+        },
       });
       identity = await tx.contactIdentity.create({
         data: {
@@ -329,6 +343,12 @@ export class IngestService {
           lastMessageAt: at,
         },
         select: { id: true },
+      });
+      const period = at.toISOString().slice(0, 7);
+      await tx.usageCounter.upsert({
+        where: { tenantId_period: { tenantId, period } },
+        create: { tenantId, period, conversations: 1 },
+        update: { conversations: { increment: 1 } },
       });
     }
 

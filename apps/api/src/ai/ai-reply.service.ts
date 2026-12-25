@@ -1,10 +1,14 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   type HandoffCreatedEvent,
   type HandoffReason,
   type Language,
+  planOf,
   WS_EVENTS,
 } from '@javob/shared';
+import { ENV } from '../config/config.module';
+import { type Env } from '../config/env';
+import { AssignmentService } from '../team/assignment.service';
 import { loadConversation } from '../conversations/conversations.service';
 import { toListItem, toMessageItem } from '../conversations/conversation.mapper';
 import { Prisma } from '../generated/prisma/client';
@@ -38,6 +42,10 @@ interface Loaded {
   history: PromptHistoryItem[];
   /** Id of the company's last sent message (UUID v7, so later messages have greater ids). */
   lastOutboundId: string | null;
+  /** The plan's monthly AI replies are used up: the AI only drafts (spec: messages are never lost). */
+  forceDraft: boolean;
+  /** The company's AI spending for today reached AI_DAILY_BUDGET_USD. */
+  overBudget: boolean;
 }
 
 /**
@@ -54,6 +62,8 @@ export class AiReplyService {
     private readonly knowledge: KnowledgeService,
     private readonly queues: QueueService,
     private readonly realtime: RealtimePublisher,
+    private readonly assignment: AssignmentService,
+    @Inject(ENV) private readonly env: Pick<Env, 'AI_DAILY_BUDGET_USD'>,
   ) {}
 
   async process(tenantId: string, conversationId: string): Promise<AiReplyOutcome> {
@@ -69,6 +79,20 @@ export class AiReplyService {
       latestText,
       loaded.contactLanguage ?? loaded.tenant.defaultLanguage,
     );
+    if (loaded.overBudget) {
+      return this.apply(
+        tenantId,
+        loaded,
+        {
+          kind: 'handoff',
+          source: 'rules',
+          reason: 'budget',
+          details: 'Дневной лимит расхода AI исчерпан; AI снова ответит завтра',
+          model: loaded.settings.model ?? this.ai.defaultModel,
+        },
+        language,
+      );
+    }
     const decision = await decide(
       {
         latest: latestText,
@@ -131,8 +155,24 @@ export class AiReplyService {
     // One transaction = one connection: queries run one after another.
     const tenant = await tx.tenant.findUniqueOrThrow({
       where: { id: tenantId },
-      select: { name: true, timezone: true, defaultLanguage: true },
+      select: { name: true, timezone: true, defaultLanguage: true, plan: true },
     });
+    const now = new Date();
+    const usage = await tx.usageCounter.findUnique({
+      where: { tenantId_period: { tenantId, period: now.toISOString().slice(0, 7) } },
+      select: { aiReplies: true },
+    });
+    const budget = this.env.AI_DAILY_BUDGET_USD;
+    const spentToday =
+      budget > 0
+        ? await tx.aiRun.aggregate({
+            where: {
+              tenantId,
+              createdAt: { gte: new Date(now.toISOString().slice(0, 10) + 'T00:00:00Z') },
+            },
+            _sum: { costUsd: true },
+          })
+        : null;
     const contact = await tx.contact.findFirst({
       where: { id: conversation.contactId, tenantId },
       select: { language: true },
@@ -176,6 +216,8 @@ export class AiReplyService {
       latest,
       history,
       lastOutboundId: recent[i]?.id ?? null,
+      forceDraft: (usage?.aiReplies ?? 0) >= planOf(tenant.plan).limits.aiRepliesPerMonth,
+      overBudget: budget > 0 && Number(spentToday?._sum.costUsd ?? 0) >= budget,
     };
   }
 
@@ -231,7 +273,7 @@ export class AiReplyService {
       ) {
         return null;
       }
-      const draftMode = current.mode === 'ai_draft';
+      const draftMode = current.mode === 'ai_draft' || loaded.forceDraft;
 
       const runDecision =
         decision.kind === 'reply'
@@ -390,6 +432,9 @@ export class AiReplyService {
       await this.realtime.publish(tenantId, WS_EVENTS.handoffCreated, event);
     }
     await this.realtime.publish(tenantId, WS_EVENTS.conversationUpdated, toListItem(conversation));
+    if ('handoff' in result && result.handoff) {
+      await this.assignment.tryAutoAssign(tenantId, conversationId);
+    }
     return result.outcome;
   }
 

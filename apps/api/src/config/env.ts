@@ -136,10 +136,33 @@ const envSchema = z.object({
   VOYAGE_API_KEY: optional(z.string().min(10)),
   /** Voyage model of the voyage-4 family (1024 dimensions, the size of kb_chunks.embedding). */
   EMBEDDING_MODEL: z.enum(['voyage-4', 'voyage-4-lite', 'voyage-4-large']).default('voyage-4'),
+  /**
+   * Most a company may spend on AI calls per day (UTC), in USD; above it the AI hands new questions
+   * to operators until the next day (templates cost nothing and are not counted). 0 = no limit.
+   */
+  AI_DAILY_BUDGET_USD: z.coerce.number().min(0).default(10),
   /** Minimum cosine similarity of a knowledge chunk; default depends on the embeddings provider. */
   KB_MIN_SCORE: optional(z.coerce.number().min(0).max(1)),
   /** Voyage API base URL (override only in tests). */
   VOYAGE_API_URL: z.string().url().default('https://api.voyageai.com/v1'),
+
+  // --- Operations (week 5) ---
+  /** Authenticated API requests per user per minute (429 RATE_LIMITED above it). 0 = no limit. */
+  API_RATE_LIMIT_PER_MIN: z.coerce.number().int().min(0).default(120),
+  /** Bearer token for GET /metrics (Prometheus). Without it /metrics answers 404. */
+  METRICS_TOKEN: optional(z.string().min(24)),
+  /** Sentry DSN for the API and worker (sentry.io -> project -> Client Keys). Without it Sentry is off. */
+  SENTRY_DSN: optional(z.string().url()),
+  SENTRY_ENVIRONMENT: optional(z.string().max(64)),
+  /** Optional alerts to a Telegram chat: a bot token from BotFather and the chat id of your ops group. */
+  ALERT_TELEGRAM_BOT_TOKEN: optional(
+    z.string().regex(/^\d+:[A-Za-z0-9_-]{20,}$/, 'must be a bot token'),
+  ),
+  ALERT_TELEGRAM_CHAT_ID: optional(z.string().regex(/^-?\d{3,20}$/, 'must be a numeric chat id')),
+  /** Alert when a queue has more jobs waiting than this. */
+  ALERT_QUEUE_WAITING: z.coerce.number().int().min(1).default(100),
+  /** Alert when more than this share of sent messages failed in the last 15 minutes (0.05 = 5%). */
+  ALERT_SEND_FAILURE_SHARE: z.coerce.number().min(0).max(1).default(0.05),
 
   CORS_ORIGINS: z
     .string()

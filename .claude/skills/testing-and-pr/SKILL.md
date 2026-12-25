@@ -46,6 +46,13 @@ Always-required tests:
   Queue exact model answers with `FakeLlmClient.enqueue(...)`. Run `pnpm --filter @javob/api
 ai:eval` with real keys after every prompt change; it prints the cost of the run.
 
+`test/setup-env.ts` turns the per-user API limit off (`API_RATE_LIMIT_PER_MIN=0`); the rate-limit
+and /metrics tests create their own app with other env values. Presence in tests: call
+`PresenceService.touch(userId, tenantId)` to make someone "online".
+
+Load test: `pnpm --filter @javob/api load-test` against a running API and worker (never against real
+customers' data); target 50 messages/s for 10 minutes, zero lost or duplicated (`docs/operations.md`).
+
 E2E tests boot `AppModule` with `configureApp()` (same pipeline as production). Clean up rows
 you create; use unique slugs (`e2e-${Date.now()}`). API unit tests use SWC (`unplugin-swc`) so
 Nest decorator metadata works.

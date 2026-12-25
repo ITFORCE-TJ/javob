@@ -27,6 +27,7 @@ pnpm --filter @javob/api dev:worker # worker
 pnpm lint && pnpm typecheck && pnpm test && pnpm build
 pnpm --filter @javob/api test:e2e   # needs postgres + redis
 pnpm --filter @javob/api ai:eval    # AI quality on apps/api/eval (real APIs if keys are set)
+pnpm --filter @javob/api load-test  # webhooks at 50/s against a running API + worker (docs/operations.md)
 ```
 
 ## Rules that matter most
@@ -44,6 +45,11 @@ pnpm --filter @javob/api ai:eval    # AI quality on apps/api/eval (real APIs if 
 - New env var -> `apps/api/src/config/env.ts` + `.env.example`.
 - Migrations: `prisma migrate dev --create-only`, then remove the generated
   `DROP INDEX "kb_chunks_embedding_hnsw_idx"` before applying.
+- Operators see only their own and unassigned conversations; nobody replies to a conversation
+  assigned to someone else (`ASSIGNED_TO_OTHER`). Keep that in every new inbox endpoint.
+- Plan limits live in `packages/shared/src/team.ts`; check them with `assertPlanAllows` before
+  creating users or channels (before any call to Telegram/Meta).
+- Never send customer text to Sentry or logs; `ops/sentry.ts` scrubs events.
 - Branch + PR for every change after the initial commit; CI must be green.
 
 ## Skills (read the matching one before working)
@@ -60,5 +66,8 @@ pnpm --filter @javob/api ai:eval    # AI quality on apps/api/eval (real APIs if 
 Week 1 base (auth, tenants, RLS, crypto, app shell, Docker/staging config) -> 2 pipeline + Telegram +
 Inbox (done: webhooks, ingest/outbound workers, Telegram bot and Business, Socket.IO /ws) -> 3 AI layer
 (done: knowledge base, templates, ai-reply worker with Claude + Voyage, drafts, handoff, eval set) ->
-4 Meta channels (in PR: WhatsApp Embedded Signup, Instagram Login, Messenger page, Meta webhooks with
-signature, delivery statuses, WhatsApp templates, HUMAN_AGENT window, Instagram token refresh) -> 5 polish (assignment, analytics, ops) -> 6 pilot. Details in README.md.
+4 Meta channels (done: WhatsApp Embedded Signup, Instagram Login, Messenger page, Meta webhooks with
+signature, delivery statuses, WhatsApp templates, HUMAN_AGENT window, Instagram token refresh) -> 5 polish
+(in PR: assignment + round robin with Redis presence, notes, tags, contacts merge/export/deletion, plan
+limits, analytics, team screen, Sentry, /metrics, alerts, backups, API rate limit, AI daily budget,
+load test) -> 6 pilot. Details in README.md and docs/.

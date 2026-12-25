@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { type ApiErrorBody, type ErrorCode } from '@javob/shared';
 import type { Response } from 'express';
+import { captureError } from '../ops/sentry';
 
 const STATUS_TO_CODE: Record<number, ErrorCode> = {
   [HttpStatus.BAD_REQUEST]: 'VALIDATION_FAILED',
@@ -26,7 +27,10 @@ export class ApiExceptionFilter implements ExceptionFilter {
   catch(exception: unknown, host: ArgumentsHost): void {
     const res = host.switchToHttp().getResponse<Response>();
     const { status, body } = toApiError(exception);
-    if (status >= 500) this.logger.error(exception);
+    if (status >= 500) {
+      this.logger.error(exception);
+      captureError(exception, { process: 'api' });
+    }
     res.status(status).json(body);
   }
 }

@@ -16,3 +16,9 @@ process.env.AI_PROVIDER = 'off';
 process.env.EMBEDDINGS_PROVIDER = 'off';
 delete process.env.ANTHROPIC_API_KEY;
 delete process.env.VOYAGE_API_KEY;
+// The per-user API limit is tested on its own (ops.e2e); other tests make many calls per second.
+process.env.API_RATE_LIMIT_PER_MIN = '0';
+// Never send test errors or alerts anywhere.
+delete process.env.SENTRY_DSN;
+delete process.env.ALERT_TELEGRAM_BOT_TOKEN;
+delete process.env.ALERT_TELEGRAM_CHAT_ID;

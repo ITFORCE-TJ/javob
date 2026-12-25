@@ -1,5 +1,10 @@
 import { Module } from '@nestjs/common';
 import { AiModule } from './ai/ai.module';
+import { AnalyticsModule } from './analytics/analytics.module';
+import { CompanyModule } from './company/company.module';
+import { ContactsModule } from './contacts/contacts.module';
+import { OpsHttpModule } from './ops/ops-http.module';
+import { PresenceModule } from './team/presence.service';
 import { AiProvidersModule } from './ai/ai-providers.module';
 import { KnowledgeModule } from './knowledge/knowledge.module';
 import { TemplatesModule } from './templates/templates.module';
@@ -44,6 +49,11 @@ import { WebhooksModule } from './webhooks/webhooks.module';
     AiModule,
     KnowledgeModule,
     TemplatesModule,
+    PresenceModule,
+    ContactsModule,
+    CompanyModule,
+    AnalyticsModule,
+    OpsHttpModule,
   ],
 })
 export class AppModule {}

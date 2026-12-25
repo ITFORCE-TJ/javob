@@ -1,5 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { MetaChannelsService } from '../channels/meta-channels.service';
+import { OpsService } from '../ops/ops.service';
+import { AssignmentService } from '../team/assignment.service';
 import { QueueService } from '../queues/queues.module';
 import { WebhookEventsRepository } from '../webhooks/webhook-events.repository';
 
@@ -20,7 +22,19 @@ export class MaintenanceService {
     private readonly events: WebhookEventsRepository,
     private readonly queues: QueueService,
     private readonly meta: MetaChannelsService,
+    private readonly assignment: AssignmentService,
+    private readonly ops: OpsService,
   ) {}
+
+  /** Round robin for conversations still in the queue (e.g. nobody was online at handoff). */
+  assignWaiting(): Promise<number> {
+    return this.assignment.sweep();
+  }
+
+  /** Queue depth, failed sends, channels in error: logs, Sentry and the ops Telegram chat. */
+  async checkAlerts(): Promise<number> {
+    return (await this.ops.checkAlerts()).length;
+  }
 
   /** Re-enqueues events that were stored while Redis was down or whose job was lost. */
   async sweepWebhookEvents(): Promise<number> {

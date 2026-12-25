@@ -1,7 +1,9 @@
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import {
+  type ConversationAssignedEvent,
   type ConversationDetail,
   type ConversationListItem,
+  type ConversationNoteItem,
   type ConversationPage,
   type MessageItem,
   type MessagePage,
@@ -24,6 +26,7 @@ import {
   toMessageItem,
 } from './conversation.mapper';
 import {
+  type CreateNoteInput,
   type ListConversationsQuery,
   type ListMessagesQuery,
   type SendDraftInput,
@@ -58,12 +61,16 @@ export class ConversationsService {
       ...(q.filter === 'ai' ? { mode: { in: ['ai', 'ai_draft'] } } : {}),
       ...(q.filter === 'human' ? { mode: 'human' } : {}),
       ...(q.filter === 'mine' ? { assigneeId: auth.userId } : {}),
+      ...(q.filter === 'queue' ? { mode: 'human', assigneeId: null } : {}),
+      ...(q.tag ? { tags: { has: q.tag } } : {}),
+      // Operators see their own conversations and unassigned ones, never a colleague's.
+      ...(auth.role === 'operator' && q.filter !== 'mine' && q.filter !== 'queue'
+        ? { OR: [{ assigneeId: null }, { assigneeId: auth.userId }] }
+        : {}),
     };
     const rows = await this.prisma.withTenant(auth.tenantId, async (tx) => {
       if (q.cursor) {
-        const exists = await tx.conversation.count({
-          where: { id: q.cursor, tenantId: auth.tenantId },
-        });
+        const exists = await tx.conversation.count({ where: { ...where, id: q.cursor } });
         if (!exists) return [];
       }
       return tx.conversation.findMany({
@@ -83,14 +90,14 @@ export class ConversationsService {
 
   async get(auth: AuthContext, id: string): Promise<ConversationDetail> {
     const conversation = await this.prisma.withTenant(auth.tenantId, (tx) =>
-      this.find(tx, auth.tenantId, id),
+      this.find(tx, auth, id),
     );
     return toDetail(conversation);
   }
 
   async messages(auth: AuthContext, id: string, q: ListMessagesQuery): Promise<MessagePage> {
     const rows = await this.prisma.withTenant(auth.tenantId, async (tx) => {
-      await this.find(tx, auth.tenantId, id);
+      await this.find(tx, auth, id);
       if (q.before) {
         const exists = await tx.message.count({
           where: { id: q.before, tenantId: auth.tenantId, conversationId: id },
@@ -119,11 +126,11 @@ export class ConversationsService {
     const { message, conversation, removedDrafts } = await this.prisma.withTenant(
       auth.tenantId,
       async (tx) => {
-        const current = await this.find(tx, auth.tenantId, id);
+        const current = await this.find(tx, auth, id);
         const template = input.template
           ? await this.resolveTemplate(tx, auth.tenantId, current, input.template)
           : null;
-        await this.assertCanSend(tx, auth.tenantId, current, Boolean(template));
+        await this.assertCanSend(tx, auth, current, Boolean(template));
         const now = new Date();
         const removedDrafts = await this.deleteDrafts(tx, auth.tenantId, current.id);
         const message = await tx.message.create({
@@ -167,13 +174,13 @@ export class ConversationsService {
    */
   async sendDraft(auth: AuthContext, id: string, input: SendDraftInput): Promise<MessageItem> {
     const { message, conversation } = await this.prisma.withTenant(auth.tenantId, async (tx) => {
-      const current = await this.find(tx, auth.tenantId, id);
+      const current = await this.find(tx, auth, id);
       const draft = await tx.message.findFirst({
         where: { tenantId: auth.tenantId, conversationId: current.id, isDraft: true },
         orderBy: { createdAt: 'desc' },
       });
       if (!draft) throw notFound('This conversation has no AI draft');
-      await this.assertCanSend(tx, auth.tenantId, current);
+      await this.assertCanSend(tx, auth, current);
       const edited = input.text !== undefined && input.text !== draft.text;
       const now = new Date();
       const message = await tx.message.update({
@@ -203,7 +210,7 @@ export class ConversationsService {
   /** Throws the AI draft away (the operator answers themselves or not at all). */
   async rejectDraft(auth: AuthContext, id: string): Promise<void> {
     const removed = await this.prisma.withTenant(auth.tenantId, async (tx) => {
-      const current = await this.find(tx, auth.tenantId, id);
+      const current = await this.find(tx, auth, id);
       const ids = await this.deleteDrafts(tx, auth.tenantId, current.id);
       if (ids.length === 0) throw notFound('This conversation has no AI draft');
       return ids;
@@ -244,9 +251,10 @@ export class ConversationsService {
     input: UpdateConversationInput,
   ): Promise<ConversationDetail> {
     let conversation: ConversationWithInclude;
+    let assignedNow: ConversationWithInclude | null = null;
     try {
       conversation = await this.prisma.withTenant(auth.tenantId, async (tx) => {
-        const current = await this.find(tx, auth.tenantId, id);
+        const current = await this.find(tx, auth, id);
         const data: Prisma.ConversationUpdateInput = {};
         if (input.mode) data.mode = input.mode;
         if (input.mode && input.mode !== 'human' && current.mode === 'human') {
@@ -266,13 +274,19 @@ export class ConversationsService {
           data.status = 'open';
           data.closedAt = null;
         }
-        if (input.assignee === 'me') {
-          data.assignee = { connect: { id: auth.userId } };
+        if (input.assignee !== undefined && input.assignee !== null) {
+          const target = input.assignee === 'me' ? auth.userId : input.assignee;
+          await this.assertCanAssign(tx, auth, current, target);
+          data.assignee = { connect: { id: target } };
           if (!input.mode) data.mode = 'human';
         }
         if (input.assignee === null) data.assignee = { disconnect: true };
+        if (input.tags) data.tags = input.tags;
         await tx.conversation.update({ where: { id: current.id }, data });
-        return (await loadConversation(tx, auth.tenantId, current.id))!;
+        const updated = (await loadConversation(tx, auth.tenantId, current.id))!;
+        assignedNow =
+          updated.assigneeId !== current.assigneeId && updated.assigneeId ? updated : null;
+        return updated;
       });
     } catch (error) {
       if (isUniqueViolation(error)) {
@@ -284,17 +298,109 @@ export class ConversationsService {
       }
       throw error;
     }
-    await this.realtime.publish(
-      auth.tenantId,
-      WS_EVENTS.conversationUpdated,
-      toListItem(conversation),
-    );
+    const item = toListItem(conversation);
+    await this.realtime.publish(auth.tenantId, WS_EVENTS.conversationUpdated, item);
+    if (assignedNow) {
+      const event: ConversationAssignedEvent = {
+        conversationId: conversation.id,
+        assigneeId: conversation.assigneeId,
+        byUserId: auth.userId,
+        contactName: item.contact.name ?? item.contact.profileName,
+        channelType: item.channel.type,
+      };
+      await this.realtime.publish(auth.tenantId, WS_EVENTS.conversationAssigned, event);
+    }
     return toDetail(conversation);
+  }
+
+  /**
+   * Operators take unassigned conversations for themselves (or keep their own); owners and admins
+   * give a conversation to anyone in the company, also taking it from a colleague.
+   */
+  private async assertCanAssign(
+    tx: TenantTx,
+    auth: AuthContext,
+    current: ConversationWithInclude,
+    target: string,
+  ): Promise<void> {
+    const manager = auth.role !== 'operator';
+    if (!manager && target !== auth.userId) {
+      throw apiError(HttpStatus.FORBIDDEN, 'FORBIDDEN', 'Only owners and admins assign others');
+    }
+    if (!manager && current.assigneeId && current.assigneeId !== auth.userId) {
+      throw apiError(
+        HttpStatus.CONFLICT,
+        'ASSIGNED_TO_OTHER',
+        'Another team member has this conversation',
+        { assigneeId: current.assigneeId },
+      );
+    }
+    const user = await tx.user.count({ where: { id: target, tenantId: auth.tenantId } });
+    if (!user) throw notFound('User not found');
+  }
+
+  // ---------------------------------------------------------------- internal notes
+
+  async listNotes(auth: AuthContext, id: string): Promise<ConversationNoteItem[]> {
+    return this.prisma.withTenant(auth.tenantId, async (tx) => {
+      await this.find(tx, auth, id);
+      const rows = await tx.conversationNote.findMany({
+        where: { tenantId: auth.tenantId, conversationId: id },
+        include: { author: { select: { name: true } } },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        take: 500,
+      });
+      return rows.map(toNoteItem);
+    });
+  }
+
+  async addNote(
+    auth: AuthContext,
+    id: string,
+    input: CreateNoteInput,
+  ): Promise<ConversationNoteItem> {
+    const note = await this.prisma.withTenant(auth.tenantId, async (tx) => {
+      const current = await this.find(tx, auth, id);
+      const row = await tx.conversationNote.create({
+        data: {
+          tenantId: auth.tenantId,
+          conversationId: current.id,
+          authorId: auth.userId,
+          text: input.text,
+        },
+        include: { author: { select: { name: true } } },
+      });
+      return toNoteItem(row);
+    });
+    await this.realtime.publish(auth.tenantId, WS_EVENTS.noteCreated, note);
+    return note;
+  }
+
+  /** The author deletes their note; owners and admins delete any. */
+  async deleteNote(auth: AuthContext, id: string, noteId: string): Promise<void> {
+    await this.prisma.withTenant(auth.tenantId, async (tx) => {
+      await this.find(tx, auth, id);
+      const note = isUuid(noteId)
+        ? await tx.conversationNote.findFirst({
+            where: { id: noteId, tenantId: auth.tenantId, conversationId: id },
+            select: { id: true, authorId: true },
+          })
+        : null;
+      if (!note) throw notFound('Note not found');
+      if (auth.role === 'operator' && note.authorId !== auth.userId) {
+        throw apiError(HttpStatus.FORBIDDEN, 'FORBIDDEN', 'Only the author can delete this note');
+      }
+      await tx.conversationNote.delete({ where: { id: note.id } });
+    });
+    await this.realtime.publish(auth.tenantId, WS_EVENTS.noteDeleted, {
+      conversationId: id,
+      id: noteId,
+    });
   }
 
   async markRead(auth: AuthContext, id: string): Promise<ConversationListItem> {
     const conversation = await this.prisma.withTenant(auth.tenantId, async (tx) => {
-      const current = await this.find(tx, auth.tenantId, id);
+      const current = await this.find(tx, auth, id);
       if (current.unreadCount === 0) return current;
       await tx.conversation.update({ where: { id: current.id }, data: { unreadCount: 0 } });
       return (await loadConversation(tx, auth.tenantId, current.id))!;
@@ -341,12 +447,22 @@ export class ConversationsService {
 
   private async assertCanSend(
     tx: TenantTx,
-    tenantId: string,
+    auth: AuthContext,
     current: ConversationWithInclude,
     withTemplate = false,
   ): Promise<void> {
+    const tenantId = auth.tenantId;
     if (current.status === 'closed') {
       throw apiError(HttpStatus.CONFLICT, 'CONFLICT', 'Conversation is closed');
+    }
+    // Two people never answer one customer at once: take the conversation first.
+    if (current.assigneeId && current.assigneeId !== auth.userId) {
+      throw apiError(
+        HttpStatus.CONFLICT,
+        'ASSIGNED_TO_OTHER',
+        'Another team member has this conversation; take it first',
+        { assigneeId: current.assigneeId },
+      );
     }
     const channel = await tx.channel.findFirst({
       where: { id: current.channelId, tenantId },
@@ -413,10 +529,22 @@ export class ConversationsService {
     }
   }
 
-  private async find(tx: TenantTx, tenantId: string, id: string): Promise<ConversationWithInclude> {
+  /** The conversation if the caller may see it (operators: their own or unassigned ones). */
+  private async find(
+    tx: TenantTx,
+    auth: AuthContext,
+    id: string,
+  ): Promise<ConversationWithInclude> {
     if (!isUuid(id)) throw notFound('Conversation not found');
-    const conversation = await loadConversation(tx, tenantId, id);
+    const conversation = await loadConversation(tx, auth.tenantId, id);
     if (!conversation) throw notFound('Conversation not found');
+    if (
+      auth.role === 'operator' &&
+      conversation.assigneeId &&
+      conversation.assigneeId !== auth.userId
+    ) {
+      throw notFound('Conversation not found');
+    }
     return conversation;
   }
 
@@ -428,4 +556,22 @@ export class ConversationsService {
     await this.realtime.publish(tenantId, WS_EVENTS.messageCreated, message);
     await this.realtime.publish(tenantId, WS_EVENTS.conversationUpdated, toListItem(conversation));
   }
+}
+
+function toNoteItem(row: {
+  id: string;
+  conversationId: string;
+  authorId: string | null;
+  text: string;
+  createdAt: Date;
+  author: { name: string } | null;
+}): ConversationNoteItem {
+  return {
+    id: row.id,
+    conversationId: row.conversationId,
+    authorId: row.authorId,
+    authorName: row.author?.name ?? null,
+    text: row.text,
+    createdAt: row.createdAt.toISOString(),
+  };
 }

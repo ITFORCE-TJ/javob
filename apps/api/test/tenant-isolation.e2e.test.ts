@@ -17,6 +17,7 @@ const TENANT_TABLES = [
   'channels',
   'contact_identities',
   'contacts',
+  'conversation_notes',
   'conversations',
   'handoffs',
   'kb_chunks',
@@ -330,6 +331,53 @@ describe('Tenant isolation (e2e)', () => {
         .set(bearer(a))
         .send({ template: { templateId: bTemplate.id, params: [] } })
         .expect(404);
+    });
+
+    it("tenant B's contacts, notes, tags and numbers stay out of tenant A's week 5 screens", async () => {
+      const http = request(app.getHttpServer());
+      await prisma.withTenant(b.tenant.id, async (tx) => {
+        await tx.contact.update({
+          where: { id: seedB.contactId },
+          data: { tags: ['b-secret-tag'], phone: '+992900000777' },
+        });
+        await tx.conversationNote.create({
+          data: { tenantId: b.tenant.id, conversationId: seedB.conversationId, text: 'B note' },
+        });
+      });
+      const contact = `/api/v1/contacts/${seedB.contactId}`;
+      await http.get(contact).set(bearer(a)).expect(404);
+      await http.patch(contact).set(bearer(a)).send({ name: 'X' }).expect(404);
+      await http.delete(contact).set(bearer(a)).expect(404);
+      // Merging B's contact into A's own one must not move B's data.
+      await http
+        .post(`/api/v1/contacts/${seedA.contactId}/merge`)
+        .set(bearer(a))
+        .send({ sourceId: seedB.contactId })
+        .expect(404);
+      const conv = `/api/v1/conversations/${seedB.conversationId}`;
+      await http.get(`${conv}/notes`).set(bearer(a)).expect(404);
+      await http.post(`${conv}/notes`).set(bearer(a)).send({ text: 'x' }).expect(404);
+      // Assigning A's conversation to B's user fails: the user is not in A's company.
+      await http
+        .patch(`/api/v1/conversations/${seedA.conversationId}`)
+        .set(bearer(a))
+        .send({ assignee: b.user.id })
+        .expect(404);
+      const list = await http.get('/api/v1/contacts').set(bearer(a)).expect(200);
+      expect(JSON.stringify(list.body)).not.toContain(seedB.contactId);
+      const tags = await http.get('/api/v1/contacts/tags').set(bearer(a)).expect(200);
+      expect(tags.body).not.toContain('b-secret-tag');
+      const csv = await http.get('/api/v1/contacts/export.csv').set(bearer(a)).expect(200);
+      expect(csv.text).not.toContain('900000777');
+      const summary = await http.get('/api/v1/analytics/summary?days=7').set(bearer(a)).expect(200);
+      const aConversations = await prisma.withTenant(a.tenant.id, (tx) =>
+        tx.conversation.count({ where: { tenantId: a.tenant.id } }),
+      );
+      expect(summary.body.totals.conversations).toBe(aConversations);
+      const bCount = await prisma.withTenant(b.tenant.id, (tx) =>
+        tx.contact.count({ where: { id: seedB.contactId } }),
+      );
+      expect(bCount).toBe(1);
     });
 
     it('a body cannot pick the tenant: users are always created in the caller company', async () => {
