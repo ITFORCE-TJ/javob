@@ -1,0 +1,33 @@
+{
+  "name": "javob",
+  "private": true,
+  "description": "Javob: AI auto-replies for Telegram, WhatsApp, Instagram and Messenger (multi-tenant SaaS)",
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @javob/shared build && pnpm --parallel --filter @javob/api --filter @javob/web dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "pnpm -r test",
+    "db:up": "docker compose up -d postgres redis minio",
+    "db:down": "docker compose down",
+    "db:migrate": "pnpm --filter @javob/api db:migrate",
+    "db:deploy": "pnpm --filter @javob/api db:deploy",
+    "db:generate": "pnpm --filter @javob/api db:generate",
+    "db:studio": "pnpm --filter @javob/api db:studio"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.0",
+    "eslint": "^10.0.0",
+    "eslint-config-prettier": "^10.1.0",
+    "globals": "^17.0.0",
+    "prettier": "^3.6.0",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.46.0"
+  }
+}

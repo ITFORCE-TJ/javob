@@ -1,0 +1,50 @@
+{
+  "name": "@javob/api",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Javob backend: REST API, webhooks, WebSocket and BullMQ worker (NestJS)",
+  "scripts": {
+    "build": "pnpm db:generate && nest build",
+    "dev": "nest start --watch",
+    "start": "node dist/main.js",
+    "start:worker": "node dist/worker.js",
+    "dev:worker": "nest start --watch --entryFile worker",
+    "typecheck": "pnpm db:generate && tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "vitest run --config vitest.e2e.config.ts",
+    "db:generate": "prisma generate",
+    "db:migrate": "prisma migrate dev",
+    "db:deploy": "prisma migrate deploy",
+    "db:studio": "prisma studio"
+  },
+  "dependencies": {
+    "@javob/shared": "workspace:*",
+    "@nestjs/common": "^12.0.0",
+    "@nestjs/core": "^12.0.0",
+    "@nestjs/platform-express": "^12.0.0",
+    "@prisma/adapter-pg": "~7.10.0",
+    "@prisma/client": "~7.10.0",
+    "helmet": "^8.1.0",
+    "ioredis": "^5.8.0",
+    "pg": "^8.16.0",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@nestjs/cli": "^12.0.0",
+    "@nestjs/testing": "^12.0.0",
+    "@swc/core": "^1.13.0",
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.0.0",
+    "@types/pg": "^8.15.0",
+    "@types/supertest": "^6.0.0",
+    "dotenv": "^17.2.0",
+    "prisma": "~7.10.0",
+    "supertest": "^7.1.0",
+    "typescript": "~6.0.3",
+    "unplugin-swc": "^1.5.0",
+    "vitest": "^4.0.0"
+  }
+}

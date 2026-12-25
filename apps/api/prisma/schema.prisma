@@ -1,0 +1,524 @@
+// Javob database schema.
+// Every table except `tenants` carries tenant_id. Primary keys are UUID v7 (time-ordered).
+// Timestamps are timestamptz in UTC. Enum values must match packages/shared/src/enums.ts.
+// Change the schema only through migrations: see .claude/skills/database-migrations/SKILL.md.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------- Enums ----------
+
+enum TenantStatus {
+  active
+  suspended
+  deleted
+}
+
+enum UserRole {
+  owner
+  admin
+  operator
+}
+
+enum ChannelType {
+  telegram
+  whatsapp
+  instagram
+  messenger
+}
+
+enum ChannelMode {
+  bot
+  business
+  cloud
+}
+
+enum ChannelStatus {
+  active
+  error
+  disconnected
+}
+
+enum Language {
+  ru
+  tg
+}
+
+enum ConversationStatus {
+  open
+  pending
+  closed
+}
+
+enum ConversationMode {
+  ai
+  ai_draft
+  human
+}
+
+enum MessageDirection {
+  in
+  out
+}
+
+enum SenderType {
+  contact
+  ai
+  operator
+  system
+}
+
+enum DeliveryStatus {
+  pending
+  sent
+  delivered
+  read
+  failed
+}
+
+enum WaTemplateStatus {
+  pending
+  approved
+  rejected
+}
+
+enum KbSourceType {
+  file
+  url
+  text
+}
+
+enum KbDocumentStatus {
+  processing
+  ready
+  error
+}
+
+enum AiDecision {
+  reply
+  handoff
+  draft
+}
+
+enum HandoffReason {
+  keyword
+  low_confidence
+  no_knowledge
+  failures
+  request
+  error
+}
+
+enum WebhookSource {
+  telegram
+  whatsapp
+  instagram
+  messenger
+}
+
+// ---------- Tenancy and users ----------
+
+model Tenant {
+  id              String       @id @default(uuid(7)) @db.Uuid
+  name            String
+  slug            String       @unique
+  plan            String       @default("trial")
+  status          TenantStatus @default(active)
+  defaultLanguage Language     @default(ru) @map("default_language")
+  timezone        String       @default("Asia/Dushanbe")
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  users              User[]
+  channels           Channel[]
+  contacts           Contact[]
+  contactIdentities  ContactIdentity[]
+  conversations      Conversation[]
+  messages           Message[]
+  templates          Template[]
+  waTemplates        WaTemplate[]
+  kbDocuments        KbDocument[]
+  kbChunks           KbChunk[]
+  aiSettings         AiSettings?
+  aiRuns             AiRun[]
+  handoffs           Handoff[]
+  webhookEvents      WebhookEvent[]
+  usageCounters      UsageCounter[]
+  auditLog           AuditLog[]
+
+  @@map("tenants")
+}
+
+model User {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  email        String
+  passwordHash String    @map("password_hash")
+  name         String
+  role         UserRole  @default(operator)
+  isOnline     Boolean   @default(false) @map("is_online")
+  lastSeenAt   DateTime? @map("last_seen_at") @db.Timestamptz(6)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant          Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  refreshTokens   RefreshToken[]
+  assigned        Conversation[] @relation("ConversationAssignee")
+  sentMessages    Message[]      @relation("MessageSenderUser")
+  resolvedHandoff Handoff[]      @relation("HandoffResolvedBy")
+  auditEntries    AuditLog[]
+
+  @@unique([tenantId, email])
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @map("token_hash")
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(6)
+  userAgent String?   @map("user_agent")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+// ---------- Channels and contacts ----------
+
+model Channel {
+  id                String        @id @default(uuid(7)) @db.Uuid
+  tenantId          String        @map("tenant_id") @db.Uuid
+  type              ChannelType
+  mode              ChannelMode
+  externalId        String        @map("external_id")
+  name              String
+  /// AES-256-GCM ciphertext of the channel secrets. Never log it, never return it from the API.
+  credentials       Bytes?
+  /// Version of the encryption key used for `credentials` (key rotation).
+  credentialsKeyVer Int           @default(1) @map("credentials_key_ver")
+  webhookSecretHash String?       @map("webhook_secret_hash")
+  tokenExpiresAt    DateTime?     @map("token_expires_at") @db.Timestamptz(6)
+  status            ChannelStatus @default(active)
+  lastError         String?       @map("last_error")
+  connectedAt       DateTime      @default(now()) @map("connected_at") @db.Timestamptz(6)
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant            Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  contactIdentities ContactIdentity[]
+  conversations     Conversation[]
+  messages          Message[]
+  waTemplates       WaTemplate[]
+  webhookEvents     WebhookEvent[]
+
+  @@unique([type, externalId])
+  @@index([tenantId])
+  @@map("channels")
+}
+
+model Contact {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  tenantId  String    @map("tenant_id") @db.Uuid
+  name      String?
+  phone     String?
+  language  Language?
+  tags      String[]  @default([])
+  notes     String?
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant        Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  identities    ContactIdentity[]
+  conversations Conversation[]
+
+  @@index([tenantId, phone])
+  @@map("contacts")
+}
+
+model ContactIdentity {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  contactId      String   @map("contact_id") @db.Uuid
+  channelId      String   @map("channel_id") @db.Uuid
+  externalUserId String   @map("external_user_id")
+  profileName    String?  @map("profile_name")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  contact Contact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  channel Channel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+
+  @@unique([channelId, externalUserId])
+  @@index([contactId])
+  @@map("contact_identities")
+}
+
+// ---------- Conversations and messages ----------
+
+model Conversation {
+  id                String             @id @default(uuid(7)) @db.Uuid
+  tenantId          String             @map("tenant_id") @db.Uuid
+  contactId         String             @map("contact_id") @db.Uuid
+  channelId         String             @map("channel_id") @db.Uuid
+  externalChatId    String             @map("external_chat_id")
+  status            ConversationStatus @default(open)
+  mode              ConversationMode   @default(ai)
+  assigneeId        String?            @map("assignee_id") @db.Uuid
+  tags              String[]           @default([])
+  lastCustomerMsgAt DateTime?          @map("last_customer_msg_at") @db.Timestamptz(6)
+  lastMessageAt     DateTime?          @map("last_message_at") @db.Timestamptz(6)
+  unreadCount       Int                @default(0) @map("unread_count")
+  aiFailuresInRow   Int                @default(0) @map("ai_failures_in_row")
+  closedAt          DateTime?          @map("closed_at") @db.Timestamptz(6)
+  createdAt         DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  contact  Contact   @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  channel  Channel   @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  assignee User?     @relation("ConversationAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  messages Message[]
+  aiRuns   AiRun[]
+  handoffs Handoff[]
+
+  // Partial unique index "conversations_channel_chat_open_key" (one open conversation per chat)
+  // lives in the SQL migration: Prisma cannot express WHERE clauses on indexes.
+  @@index([tenantId, status, lastMessageAt(sort: Desc)])
+  @@index([channelId, externalChatId])
+  @@map("conversations")
+}
+
+model Message {
+  id                String           @id @default(uuid(7)) @db.Uuid
+  tenantId          String           @map("tenant_id") @db.Uuid
+  conversationId    String           @map("conversation_id") @db.Uuid
+  channelId         String           @map("channel_id") @db.Uuid
+  direction         MessageDirection
+  senderType        SenderType       @map("sender_type")
+  senderUserId      String?          @map("sender_user_id") @db.Uuid
+  text              String?
+  attachments       Json             @default("[]")
+  externalMessageId String?          @map("external_message_id")
+  deliveryStatus    DeliveryStatus   @default(pending) @map("delivery_status")
+  errorCode         String?          @map("error_code")
+  isDraft           Boolean          @default(false) @map("is_draft")
+  createdAt         DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  channel      Channel      @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  senderUser   User?        @relation("MessageSenderUser", fields: [senderUserId], references: [id], onDelete: SetNull)
+  aiRuns       AiRun[]
+
+  /// Deduplicates webhook retries: the same channel message is stored once.
+  @@unique([channelId, externalMessageId])
+  @@index([conversationId, createdAt])
+  @@map("messages")
+}
+
+// ---------- Templates ----------
+
+model Template {
+  id              String   @id @default(uuid(7)) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  title           String
+  triggerKeywords String[] @default([]) @map("trigger_keywords")
+  bodyRu          String?  @map("body_ru")
+  bodyTg          String?  @map("body_tg")
+  priority        Int      @default(0)
+  isActive        Boolean  @default(true) @map("is_active")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([triggerKeywords], type: Gin)
+  @@map("templates")
+}
+
+model WaTemplate {
+  id             String           @id @default(uuid(7)) @db.Uuid
+  tenantId       String           @map("tenant_id") @db.Uuid
+  channelId      String           @map("channel_id") @db.Uuid
+  name           String
+  language       String
+  category       String
+  components     Json             @default("[]")
+  status         WaTemplateStatus @default(pending)
+  metaTemplateId String?          @map("meta_template_id")
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  channel Channel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+
+  @@unique([channelId, name, language])
+  @@index([tenantId])
+  @@map("wa_templates")
+}
+
+// ---------- Knowledge base and AI ----------
+
+model KbDocument {
+  id          String           @id @default(uuid(7)) @db.Uuid
+  tenantId    String           @map("tenant_id") @db.Uuid
+  title       String
+  sourceType  KbSourceType     @map("source_type")
+  sourceRef   String?          @map("source_ref")
+  status      KbDocumentStatus @default(processing)
+  error       String?
+  chunksCount Int              @default(0) @map("chunks_count")
+  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  chunks KbChunk[]
+
+  @@index([tenantId])
+  @@map("kb_documents")
+}
+
+model KbChunk {
+  id             String                       @id @default(uuid(7)) @db.Uuid
+  tenantId       String                       @map("tenant_id") @db.Uuid
+  documentId     String                       @map("document_id") @db.Uuid
+  content        String
+  /// pgvector column. Dimension 1536 is a placeholder until the embedding model is chosen (week 3).
+  /// Query it with raw SQL (see .claude/skills/message-pipeline-ai/SKILL.md); HNSW index is in the migration.
+  embedding      Unsupported("vector(1536)")?
+  embeddingModel String?                      @map("embedding_model")
+  tokens         Int                          @default(0)
+  createdAt      DateTime                     @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant   Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  document KbDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([documentId])
+  @@map("kb_chunks")
+}
+
+model AiSettings {
+  tenantId            String   @id @map("tenant_id") @db.Uuid
+  personaPrompt       String   @default("") @map("persona_prompt")
+  model               String?
+  temperature         Float    @default(0.2)
+  confidenceThreshold Float    @default(0.7) @map("confidence_threshold")
+  handoffKeywords     String[] @default([]) @map("handoff_keywords")
+  workingHours        Json     @default("{}") @map("working_hours")
+  replyDelaySec       Int      @default(3) @map("reply_delay_sec")
+  updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@map("ai_settings")
+}
+
+model AiRun {
+  id             String     @id @default(uuid(7)) @db.Uuid
+  tenantId       String     @map("tenant_id") @db.Uuid
+  conversationId String     @map("conversation_id") @db.Uuid
+  messageId      String?    @map("message_id") @db.Uuid
+  model          String
+  tokensIn       Int        @default(0) @map("tokens_in")
+  tokensOut      Int        @default(0) @map("tokens_out")
+  costUsd        Decimal    @default(0) @map("cost_usd") @db.Decimal(12, 6)
+  confidence     Float?
+  decision       AiDecision
+  usedChunkIds   String[]   @default([]) @map("used_chunk_ids") @db.Uuid
+  latencyMs      Int?       @map("latency_ms")
+  createdAt      DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  message      Message?     @relation(fields: [messageId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, createdAt])
+  @@index([conversationId])
+  @@map("ai_runs")
+}
+
+model Handoff {
+  id             String        @id @default(uuid(7)) @db.Uuid
+  tenantId       String        @map("tenant_id") @db.Uuid
+  conversationId String        @map("conversation_id") @db.Uuid
+  reason         HandoffReason
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  resolvedAt     DateTime?     @map("resolved_at") @db.Timestamptz(6)
+  resolvedById   String?       @map("resolved_by") @db.Uuid
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  resolvedBy   User?        @relation("HandoffResolvedBy", fields: [resolvedById], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, resolvedAt])
+  @@index([conversationId])
+  @@map("handoffs")
+}
+
+// ---------- Operations ----------
+
+/// Raw webhook payloads, stored before processing so nothing is lost. Kept 30 days.
+/// tenant_id is null until the channel is resolved (the receiver does not know the tenant yet).
+model WebhookEvent {
+  id          String        @id @default(uuid(7)) @db.Uuid
+  tenantId    String?       @map("tenant_id") @db.Uuid
+  source      WebhookSource
+  channelId   String?       @map("channel_id") @db.Uuid
+  payload     Json
+  receivedAt  DateTime      @default(now()) @map("received_at") @db.Timestamptz(6)
+  processedAt DateTime?     @map("processed_at") @db.Timestamptz(6)
+  error       String?
+  attempts    Int           @default(0)
+
+  tenant  Tenant?  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  channel Channel? @relation(fields: [channelId], references: [id], onDelete: SetNull)
+
+  @@index([receivedAt])
+  @@index([channelId])
+  @@map("webhook_events")
+}
+
+model UsageCounter {
+  tenantId          String  @map("tenant_id") @db.Uuid
+  /// YYYY-MM
+  period            String
+  conversations     Int     @default(0)
+  aiReplies         Int     @default(0) @map("ai_replies")
+  aiCostUsd         Decimal @default(0) @map("ai_cost_usd") @db.Decimal(12, 6)
+  waServiceMessages Int     @default(0) @map("wa_service_messages")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@id([tenantId, period])
+  @@map("usage_counters")
+}
+
+model AuditLog {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  userId    String?  @map("user_id") @db.Uuid
+  action    String
+  entity    String
+  entityId  String?  @map("entity_id")
+  data      Json     @default("{}")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user   User?  @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, createdAt])
+  @@map("audit_log")
+}
